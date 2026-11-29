@@ -1,6 +1,13 @@
 Voxora Studio versiyon günlüğü
 =======================
 
+v0.7.7 (2026-11-29) — Dependency pinning + English UI/i18n maintenance release
+- Dependencies pinned and locked: requirements.txt exact pins, requirements-lock.txt + requirements-dev.txt added, sbom.json generated (624 lines).
+- Unused imports cleaned across app modules (delta, dialogs, downloader, first_run, updater, i18n).
+- English UI/i18n fixes: screenshot set regenerated in English (production/archive/tools/models/settings), README references updated.
+- Updater and installer script text fully English; contract tests updated to 0.7.7.
+- Gates: 355 tests passed; smoke_test green.
+
 v0.7.6 (2026-11-01) — English cleanup + UI translation release
 - Setup/packaging/scripts fully English (build.bat, Inno script, dev tools renamed to English).
 - 20+ leftover Turkish UI strings wrapped in t() with 12-language catalog entries; settings summary, model cards, section titles.
