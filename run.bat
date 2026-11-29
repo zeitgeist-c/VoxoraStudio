@@ -24,13 +24,18 @@ if not exist "%PYEXE%" (
     if errorlevel 1 exit /b 1
 )
 
-"%PYEXE%" -c "import numpy, torch, torchaudio, PyQt6, sounddevice, soundfile, pydub, send2trash" >nul 2>&1
+REM Core runtime only (EMA ONNX). torch/torchaudio are optional-engine packages (.vxp),
+REM so their absence must NOT re-run setup on every launch.
+"%PYEXE%" -c "import numpy, onnxruntime, normalizer_tr, PyQt6, sounddevice, soundfile, pydub, send2trash" >nul 2>&1
 if errorlevel 1 (
     echo [BILGI] Eksik paket bulundu. Kurulum/guncelleme baslatiliyor...
     call setup.bat
     if errorlevel 1 exit /b 1
 )
 
+REM CUDA check only when torch is actually installed in this venv (optional engines).
+"%PYEXE%" -c "import torch" >nul 2>&1
+if errorlevel 1 goto :launch
 nvidia-smi -L >nul 2>&1
 if not errorlevel 1 (
     "%PYEXE%" -c "import torch, sys; cuda=torch.cuda.is_available(); gpu=torch.cuda.get_device_name(0) if cuda else '?'; print(f'cuda={cuda} gpu={gpu}'); sys.exit(0 if cuda else 1)"
@@ -43,6 +48,7 @@ if not errorlevel 1 (
     )
 )
 
+:launch
 "%PYEXE%" app.py
 if errorlevel 1 (
     echo.

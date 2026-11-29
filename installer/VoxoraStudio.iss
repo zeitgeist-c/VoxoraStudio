@@ -19,6 +19,21 @@
   #define SourceDir "..\dist\VoxoraStudio-" + AppVersion
 #endif
 
+; Payload guard: refuse to compile from an incomplete or fake package folder
+; (e.g. a test fixture). A real PyInstaller onedir build always carries these.
+#if !FileExists(AddBackslash(SourceDir) + "VoxoraStudio.exe")
+  #error "SourceDir has no VoxoraStudio.exe: build the PyInstaller package first."
+#endif
+#if !FileExists(AddBackslash(SourceDir) + "_internal\base_library.zip")
+  #error "SourceDir\_internal\base_library.zip missing: not a PyInstaller onedir build."
+#endif
+#if !DirExists(AddBackslash(SourceDir) + "_internal\models\ema-onnx")
+  #error "SourceDir\_internal\models\ema-onnx missing: bundled voice engine not packaged."
+#endif
+#if FileSize(AddBackslash(SourceDir) + "VoxoraStudio.exe") < 1048576
+  #error "SourceDir\VoxoraStudio.exe is smaller than 1 MB: not a real app build."
+#endif
+
 #define AppName "Voxora Studio"
 #define AppExe "VoxoraStudio.exe"
 #define AppId "{{8B0F4E4C-5B7E-4C0E-9A3D-1F2C7D6E5A41}"
@@ -185,7 +200,9 @@ begin
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{localappdata}\VoxoraStudio');
-    if DirExists(DataDir) then
+    // Silent uninstall (/SILENT, /VERYSILENT, BCUninstaller quiet mode) must not
+    // block on a message box: plain MsgBox ignores /SUPPRESSMSGBOXES.
+    if DirExists(DataDir) and not UninstallSilent() then
       MsgBox(ExpandConstant('{cm:KeepData}') + #13#10 +
              DataDir + #13#10#13#10 +
              ExpandConstant('{cm:KeepModels}') + #13#10 +

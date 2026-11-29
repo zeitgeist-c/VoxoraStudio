@@ -1,6 +1,12 @@
 Voxora Studio versiyon günlüğü
 =======================
 
+v0.7.8 (2026-11-29) — Installer payload guard, silent uninstall, and launcher fix
+- Installer script (Inno Setup): added compile-time payload validation (requires real EXE >= 1 MB, base_library.zip, and bundled EMA ONNX model directory) to prevent packaging incomplete or stub folders.
+- Installer script: suppressed the post-uninstall data-retention message box during silent/unattended uninstalls (e.g. BCUninstaller quiet mode) so uninstallers do not hang invisibly.
+- Source launcher (run.bat): removed torch/torchaudio from the core runtime check (optional engines ship as .vxp packs) and gated the NVIDIA CUDA check on torch being present.
+- Gates: 355 tests + smoke_test passed; frozen build + silent install, visible launch, and clean silent uninstall verified.
+
 v0.7.7 (2026-11-29) — Dependency pinning + English UI/i18n maintenance release
 - Dependencies pinned and locked: requirements.txt exact pins, requirements-lock.txt + requirements-dev.txt added, sbom.json generated (624 lines).
 - Unused imports cleaned across app modules (delta, dialogs, downloader, first_run, updater, i18n).
