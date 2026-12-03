@@ -1,6 +1,12 @@
 Voxora Studio versiyon günlüğü
 =======================
 
+v0.7.9 (2026-12-03) — New UI design system (redesigned theme, widgets, icons)
+- Design system replaced from external design files: theme.py (new dark tokens, full QSS refresh), widgets.py (card header actions, glow ActionButton), icons.py (refined palette and stroke).
+- main_window hooks for the new language: metaStrip strips, subNavPanel side menus (210 px), archive 4:7 split, small action buttons, model status pills in card headers, unavailable state for unsupported engines.
+- Screenshots regenerated offscreen with the new design.
+- Gates: 210 tests passed (71 UI + 117 unit + 22 contracts); PyInstaller + Inno Setup build verified, SHA-256 matched.
+
 v0.7.8 (2026-11-29) — Installer payload guard, silent uninstall, and launcher fix
 - Installer script (Inno Setup): added compile-time payload validation (requires real EXE >= 1 MB, base_library.zip, and bundled EMA ONNX model directory) to prevent packaging incomplete or stub folders.
 - Installer script: suppressed the post-uninstall data-retention message box during silent/unattended uninstalls (e.g. BCUninstaller quiet mode) so uninstallers do not hang invisibly.

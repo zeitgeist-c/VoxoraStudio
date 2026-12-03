@@ -23,6 +23,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QBrush, QColor, QFocusEvent, QIcon, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
@@ -45,7 +46,7 @@ __all__ = [
 ]
 
 
-class FormatTile(QWidget):
+class FormatTile(QFrame):
     """Seçilebilir biçim kutucuğu: işaret + ad + kısa açıklama.
 
     Seçim durumu `selected` dinamik özelliğinde tutulur; görsel karar merkezi
@@ -57,29 +58,32 @@ class FormatTile(QWidget):
     def __init__(self, title: str, description: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("formatTile")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setProperty("selected", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         column = QVBoxLayout(self)
-        column.setContentsMargins(11, 9, 11, 9)
+        column.setContentsMargins(12, 10, 12, 10)
         column.setSpacing(4)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(7)
-        self._dot = QLabel()
+        head.setSpacing(8)
+        self._dot = QLabel(self)
         self._dot.setObjectName("formatTileDot")
-        self._dot.setFixedSize(9, 9)
-        self._title = QLabel(title)
+        self._dot.setFixedSize(10, 10)
+        self._title = QLabel(title, self)
         self._title.setObjectName("formatTileTitle")
         head.addWidget(self._dot)
         head.addWidget(self._title)
         head.addStretch(1)
 
-        self._description = QLabel(description)
+        self._description = QLabel(description, self)
         self._description.setObjectName("formatTileDesc")
         self._description.setWordWrap(True)
+        self._description.setVisible(bool(description))
 
         column.addLayout(head)
         column.addWidget(self._description)
@@ -92,6 +96,7 @@ class FormatTile(QWidget):
         self.setProperty("selected", bool(selected))
         if changed:
             _repolish(self)
+            _repolish(self._dot)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt API)
         if event.button() == Qt.MouseButton.LeftButton:
@@ -115,8 +120,8 @@ def _repolish(widget: QWidget) -> None:
     widget.update()
 
 
-def _load_ui_icon(name: str | None) -> QIcon:
-    """Resolve an SVG-backed UI icon while allowing icons.py to be optional.
+def _load_ui_icon(name: str | None, variant: str = "secondary") -> QIcon:
+    """Resolve a variant-aware SVG UI icon while allowing icons.py to be optional.
 
     ``app.icons`` is intentionally imported lazily: source checkouts created
     before the icon module landed can still open the UI, and packaged builds do
@@ -125,11 +130,16 @@ def _load_ui_icon(name: str | None) -> QIcon:
     if not name:
         return QIcon()
     try:
-        from .icons import ui_icon
+        from .icons import button_icon
 
-        icon = ui_icon(name)
+        icon = button_icon(name, variant)
     except (ImportError, AttributeError, KeyError, RuntimeError, TypeError, ValueError):
-        return QIcon()
+        try:
+            from .icons import ui_icon
+
+            icon = ui_icon(name)
+        except (ImportError, AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+            return QIcon()
     return icon if isinstance(icon, QIcon) else QIcon()
 
 
@@ -138,8 +148,8 @@ class ActionButton(QPushButton):
 
     VARIANTS = frozenset({"primary", "secondary", "ghost", "icon", "destructive"})
     SIZES = frozenset({"small", "medium", "large"})
-    _HEIGHTS = {"small": 30, "medium": 38, "large": 46}
-    _ICON_SIZES = {"small": 15, "medium": 18, "large": 20}
+    _HEIGHTS = {"small": 28, "medium": 36, "large": 44}
+    _ICON_SIZES = {"small": 14, "medium": 17, "large": 19}
 
     def __init__(
         self,
@@ -163,14 +173,14 @@ class ActionButton(QPushButton):
         self._glow_strength = 0.0
 
         self._glow = QGraphicsDropShadowEffect(self)
-        self._glow.setOffset(0, 3)
+        self._glow.setOffset(0, 2)
         self._glow.setBlurRadius(1)
-        self._glow.setColor(QColor(124, 92, 255, 0))
+        self._glow.setColor(QColor(0, 0, 0, 0))
         self._glow.setEnabled(False)
         self.setGraphicsEffect(self._glow)
 
         self._glow_animation = QPropertyAnimation(self, b"glowStrength", self)
-        self._glow_animation.setDuration(160)
+        self._glow_animation.setDuration(150)
         self._glow_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self.set_variant(variant)
@@ -191,6 +201,7 @@ class ActionButton(QPushButton):
         if variant != "primary":
             self._set_glow_strength(0.0)
         self._apply_width_for_variant()
+        self.refresh_icon()
         _repolish(self)
 
     def size_name(self) -> str:
@@ -226,8 +237,8 @@ class ActionButton(QPushButton):
         self.refresh_icon()
 
     def refresh_icon(self) -> None:
-        """Reload the named icon after a light/dark palette transition."""
-        self.setIcon(_load_ui_icon(getattr(self, "_icon_name", None)))
+        """Reload the named icon after a light/dark palette or variant change."""
+        self.setIcon(_load_ui_icon(getattr(self, "_icon_name", None), getattr(self, "_variant", "secondary")))
 
     def is_busy(self) -> bool:
         return self._busy
@@ -257,6 +268,16 @@ class ActionButton(QPushButton):
             self._sync_glow()
         _repolish(self)
 
+    def _glow_base_color(self) -> QColor:
+        app = QApplication.instance()
+        if app is not None:
+            raw = app.property("voxoraAccentGlow")
+            if isinstance(raw, str) and raw:
+                color = QColor(raw)
+                if color.isValid():
+                    return color
+        return self.palette().highlight().color()
+
     @pyqtProperty(float)
     def glowStrength(self) -> float:  # noqa: N802 - Qt property naming convention
         return self._glow_strength
@@ -271,8 +292,10 @@ class ActionButton(QPushButton):
             strength = 0.0
         self._glow_strength = strength
         self._glow.setEnabled(strength > 0.01)
-        self._glow.setBlurRadius(5.0 + 15.0 * strength)
-        self._glow.setColor(QColor(124, 92, 255, round(105 * strength)))
+        self._glow.setBlurRadius(4.0 + 12.0 * strength)
+        base = self._glow_base_color()
+        base.setAlpha(round(78 * strength))
+        self._glow.setColor(base)
 
     def _animate_glow(self, target: float, *, immediate: bool = False) -> None:
         if not self.isEnabled() or self._variant != "primary":
@@ -287,7 +310,7 @@ class ActionButton(QPushButton):
 
     def _sync_glow(self) -> None:
         active = self.isEnabled() and self._variant == "primary" and (self.underMouse() or self.hasFocus())
-        self._animate_glow(0.72 if active else 0.0)
+        self._animate_glow(0.65 if active else 0.0)
 
     def enterEvent(self, event) -> None:  # noqa: N802
         super().enterEvent(event)
@@ -333,33 +356,73 @@ class SectionCard(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         self.root_layout = QVBoxLayout(self)
-        self.root_layout.setContentsMargins(20, 18, 20, 20)
+        self.root_layout.setContentsMargins(18, 15, 18, 16)
         self.root_layout.setSpacing(12)
+
+        self.header_row = QHBoxLayout()
+        self.header_row.setContentsMargins(0, 0, 0, 0)
+        self.header_row.setSpacing(10)
+
+        header_copy = QVBoxLayout()
+        header_copy.setContentsMargins(0, 0, 0, 0)
+        header_copy.setSpacing(2)
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("cardTitle")
         self.title_label.setWordWrap(True)
         self.title_label.setVisible(bool(title))
-        self.root_layout.addWidget(self.title_label)
+        header_copy.addWidget(self.title_label)
 
         self.subtitle_label = QLabel(subtitle, self)
         self.subtitle_label.setObjectName("cardSubtitle")
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setVisible(bool(subtitle))
-        self.root_layout.addWidget(self.subtitle_label)
+        header_copy.addWidget(self.subtitle_label)
+
+        self.header_row.addLayout(header_copy, stretch=1)
+
+        self.header_actions = QWidget(self)
+        self.header_actions.setObjectName("cardHeaderActions")
+        self.header_actions_layout = QHBoxLayout(self.header_actions)
+        self.header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        self.header_actions_layout.setSpacing(6)
+        self.header_actions.setVisible(False)
+        self.header_row.addWidget(self.header_actions, alignment=Qt.AlignmentFlag.AlignTop)
+
+        self.header_widget = QWidget(self)
+        self.header_widget.setLayout(self.header_row)
+        self.root_layout.addWidget(self.header_widget)
 
         self.content_layout = QVBoxLayout()
         self.content_layout.setContentsMargins(0, 0, 0, 0)
-        self.content_layout.setSpacing(12)
+        self.content_layout.setSpacing(10)
         self.root_layout.addLayout(self.content_layout)
+
+        self._sync_header_visibility()
+
+    def _sync_header_visibility(self) -> None:
+        has_header = (
+            bool(self.title_label.text())
+            or bool(self.subtitle_label.text())
+            or self.header_actions_layout.count() > 0
+        )
+        self.header_widget.setVisible(has_header)
+
+    def add_header_widget(self, widget: QWidget) -> None:
+        """Place a status pill or compact action at the top-right of the card."""
+        self.header_actions_layout.addWidget(widget)
+        self.header_actions.setVisible(True)
+        self._sync_header_visibility()
 
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
         self.title_label.setVisible(bool(title))
+        self._sync_header_visibility()
 
     def set_subtitle(self, subtitle: str) -> None:
         self.subtitle_label.setText(subtitle)
         self.subtitle_label.setVisible(bool(subtitle))
+        self._sync_header_visibility()
 
     def set_text(self, title: str, subtitle: str = "") -> None:
         """Update both card heading strings atomically."""
@@ -384,11 +447,11 @@ class PageHeader(QFrame):
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(18)
+        root.setSpacing(16)
 
         copy = QVBoxLayout()
         copy.setContentsMargins(0, 0, 0, 0)
-        copy.setSpacing(4)
+        copy.setSpacing(2)
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("pageTitle")
         self.title_label.setWordWrap(True)
@@ -406,7 +469,7 @@ class PageHeader(QFrame):
         self.actions_layout = QHBoxLayout(self.actions)
         self.actions_layout.setContentsMargins(0, 0, 0, 0)
         self.actions_layout.setSpacing(8)
-        root.addWidget(self.actions, alignment=Qt.AlignmentFlag.AlignTop)
+        root.addWidget(self.actions, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.actions.setVisible(False)
         if action is not None:
             self.add_action(action)
@@ -443,7 +506,7 @@ class StatusPill(QLabel):
         self.setObjectName("statusPill")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self.setMinimumHeight(24)
+        self.setMinimumHeight(22)
         self._tone = "neutral"
         self.set_tone(tone)
 
@@ -464,9 +527,9 @@ class WaveformView(QWidget):
 
     _MAX_STORED_SAMPLES = 16_384
     _PLACEHOLDER = (
-        0.12, 0.20, 0.32, 0.48, 0.30, 0.56, 0.76, 0.44,
-        0.62, 0.88, 0.52, 0.72, 0.40, 0.64, 0.34, 0.50,
-        0.26, 0.42, 0.18, 0.30, 0.14, 0.24, 0.10, 0.16,
+        0.10, 0.18, 0.28, 0.42, 0.26, 0.50, 0.70, 0.40,
+        0.58, 0.82, 0.48, 0.66, 0.36, 0.58, 0.30, 0.44,
+        0.24, 0.38, 0.16, 0.26, 0.14, 0.20, 0.10, 0.14,
     )
 
     def __init__(self, data: Any = None, parent: QWidget | None = None) -> None:
@@ -474,13 +537,13 @@ class WaveformView(QWidget):
         self.setObjectName("waveformView")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setMinimumHeight(84)
+        self.setMinimumHeight(76)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._samples: tuple[float, ...] = ()
         self.set_data(data)
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(440, 96)
+        return QSize(440, 84)
 
     def data(self) -> tuple[float, ...]:
         return self._samples
@@ -594,38 +657,40 @@ class WaveformView(QWidget):
 
         center_y = bounds.center().y()
         guide = self.palette().color(self.foregroundRole())
-        guide.setAlpha(32)
+        guide.setAlpha(24)
         painter.setPen(QPen(guide, 1.0))
         painter.drawLine(QLineF(bounds.left(), center_y, bounds.right(), center_y))
 
+        gradient = QLinearGradient(bounds.left(), 0.0, bounds.right(), 0.0)
         if self._samples:
-            amplitudes = self._bucket_amplitudes(self._samples, max(1, round(bounds.width())))
-            accent = self.palette().highlight().color()
-            opacity = 220
+            amplitudes = self._bucket_amplitudes(self._samples, max(1, round(bounds.width() / 3.5)))
+            primary = QColor(self.palette().highlight().color())
+            secondary = QColor(self.palette().link().color())
+            primary.setAlpha(230)
+            secondary.setAlpha(215)
+            gradient.setColorAt(0.0, primary)
+            gradient.setColorAt(0.55, primary)
+            gradient.setColorAt(1.0, secondary)
         else:
             amplitudes = self._PLACEHOLDER
-            accent = self.palette().color(self.foregroundRole())
-            opacity = 76
-
-        gradient = QLinearGradient(bounds.left(), 0.0, bounds.right(), 0.0)
-        first = QColor(accent)
-        first.setAlpha(opacity)
-        second = QColor(accent)
-        second.setAlpha(max(28, opacity - 45))
-        gradient.setColorAt(0.0, first)
-        gradient.setColorAt(0.52, second)
-        gradient.setColorAt(1.0, first)
+            muted = QColor(self.palette().color(self.foregroundRole()))
+            muted_edge = QColor(muted)
+            muted.setAlpha(58)
+            muted_edge.setAlpha(26)
+            gradient.setColorAt(0.0, muted_edge)
+            gradient.setColorAt(0.5, muted)
+            gradient.setColorAt(1.0, muted_edge)
 
         count = len(amplitudes)
         if count == 0:
             return
         gap = bounds.width() / count
-        pen_width = max(1.2, min(3.0, gap * 0.58))
+        pen_width = max(1.5, min(2.8, gap * 0.52))
         painter.setPen(QPen(QBrush(gradient), pen_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        half_height = bounds.height() * 0.46
+        half_height = bounds.height() * 0.44
         for index, amplitude in enumerate(amplitudes):
             x = bounds.left() + (index + 0.5) * gap
-            height = max(1.5, min(abs(amplitude), 1.0) * half_height)
+            height = max(1.8, min(abs(amplitude), 1.0) * half_height)
             painter.drawLine(QLineF(x, center_y - height, x, center_y + height))
 
     @staticmethod

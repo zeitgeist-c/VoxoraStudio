@@ -28,7 +28,7 @@ def application_icon() -> QIcon:
     return QIcon(asset_path("voxora-logo.png"))
 
 
-# All artwork uses the same 24 px grid, round caps and 1.8 px stroke.  A small
+# All artwork uses the same 24 px grid, round caps and 1.75 px stroke.  A small
 # number of aliases keeps call sites expressive without duplicating artwork.
 _ICON_PATHS: dict[str, str] = {
     "add": '<path d="M12 5v14M5 12h14"/>',
@@ -86,12 +86,12 @@ _ALIASES = {
 }
 
 _DEFAULT_ICON_COLORS = {
-    "foreground": "#E8ECF8",
-    "muted": "#98A3BA",
-    "accent": "#A78BFA",
-    "danger": "#FF7389",
+    "foreground": "#F3F4F8",
+    "muted": "#8A92A6",
+    "accent": "#8E7EF9",
+    "danger": "#F46E82",
     "contrast": "#FFFFFF",
-    "disabled": "#596276",
+    "disabled": "#5A6173",
 }
 
 
@@ -140,7 +140,7 @@ class _ThemeIconEngine(QIconEngine):
         name: str,
         role: str = "foreground",
         active_role: str = "accent",
-        stroke_width: float = 1.8,
+        stroke_width: float = 1.75,
         explicit_color: str | None = None,
     ) -> None:
         super().__init__()
@@ -192,12 +192,13 @@ def action_icon(
     role: str = "foreground",
     active_role: str = "accent",
     color: str | None = None,
-    stroke_width: float = 1.8,
+    stroke_width: float = 1.75,
 ) -> QIcon:
     """Create a crisp inline-SVG icon that follows the active app theme.
 
-    ``role`` and ``active_role`` accept ``foreground``, ``muted``, ``accent``
-    and ``danger``.  ``color`` opts into a fixed color for exceptional uses.
+    ``role`` and ``active_role`` accept ``foreground``, ``muted``, ``accent``,
+    ``danger`` and ``contrast``.  ``color`` opts into a fixed color for
+    exceptional uses.
     """
     canonical = _canonical_name(name)
     allowed_roles = {"foreground", "muted", "accent", "danger", "contrast"}
@@ -227,6 +228,8 @@ def button_icon(name: str, variant: str = "secondary") -> QIcon:
         return action_icon(name, role="contrast", active_role="contrast")
     if variant in {"destructive", "danger"}:
         return action_icon(name, role="danger", active_role="contrast")
+    if variant == "ghost":
+        return action_icon(name, role="muted", active_role="foreground")
     return action_icon(name, role="foreground", active_role="accent")
 
 
@@ -240,7 +243,7 @@ def menu_icon() -> QIcon:
     return action_icon("menu", role="foreground", active_role="accent")
 
 
-def apply_icon(widget, name: str, *, size: int = 18, role: str = "foreground") -> QIcon:
+def apply_icon(widget, name: str, *, size: int = 17, role: str = "foreground") -> QIcon:
     """Attach an action icon and its metadata to a Qt button-like widget."""
     icon = action_icon(name, role=role)
     widget.setIcon(icon)

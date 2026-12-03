@@ -587,7 +587,11 @@ class MainWindow(QMainWindow):
         editor_toolbar.addWidget(self.settings_summary_label, stretch=1)
         editor_toolbar.addWidget(self.btn_paste)
         editor_toolbar.addWidget(self.btn_clean_text)
-        editor_card.content_layout.addLayout(editor_toolbar)
+        meta_strip = QFrame()
+        meta_strip.setObjectName("metaStrip")
+        meta_strip.setLayout(editor_toolbar)
+        meta_strip.layout().setContentsMargins(10, 6, 10, 6)
+        editor_card.content_layout.addWidget(meta_strip)
         self.text_edit = QTextEdit()
         self.text_edit.setPlaceholderText(t("Metni buraya yazın ya da Yapıştır ile panodan alın.\nHer dolu satır ayrı bir ses olarak üretilebilir."))
         self.text_edit.setFont(QFont("Segoe UI", 11))
@@ -722,6 +726,8 @@ class MainWindow(QMainWindow):
         self._settings_cat_buttons[0].setChecked(True)
         cat_list.addStretch(1)
         cat_card.content_layout.addLayout(cat_list)
+        cat_card.setFixedWidth(210)
+        cat_card.setObjectName("subNavPanel")
         settings_layout.addWidget(cat_card)
 
         self._settings_stack = QStackedWidget()
@@ -752,6 +758,7 @@ class MainWindow(QMainWindow):
             self.preset_combo.setCurrentIndex(narrator_index)
         self.btn_apply_preset = ActionButton(t("Uygula"), variant="secondary", size="small", icon_name="check")
         self._bind_text(self.btn_apply_preset.setText, "Uygula")
+        self.btn_apply_preset.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
         self.language_combo = QComboBox()
         for code, name in LANGUAGES.items():
@@ -801,7 +808,7 @@ class MainWindow(QMainWindow):
         self._bind_text(lbl_hazır_ayar_lbl.setText, "Hazır ayar")
         settings_grid.addWidget(lbl_hazır_ayar_lbl, 1, 0)
         settings_grid.addWidget(self.preset_combo, 1, 1)
-        settings_grid.addWidget(self.btn_apply_preset, 1, 2, 1, 2)
+        settings_grid.addWidget(self.btn_apply_preset, 1, 2, 1, 2, alignment=Qt.AlignmentFlag.AlignRight)
         lbl_dil_lbl = QLabel()
         self._bind_text(lbl_dil_lbl.setText, "Dil")
         settings_grid.addWidget(lbl_dil_lbl, 2, 0)
@@ -1042,7 +1049,7 @@ class MainWindow(QMainWindow):
         self.history_list = QListWidget()
         self.history_list.itemSelectionChanged.connect(self._on_history_selection_changed)
         list_card.content_layout.addWidget(self.history_list, stretch=1)
-        history_layout.addWidget(list_card, stretch=2)
+        history_layout.addWidget(list_card, stretch=4)
 
         detail_card = SectionCard(t("Kayıt Ayrıntısı"), t("Seçili üretimin özeti ve eylemleri."))
         self._history_detail_name = QLabel(t("Kayıt seçilmedi"))
@@ -1064,10 +1071,10 @@ class MainWindow(QMainWindow):
         self.btn_restore_history = ActionButton(t("Metni Geri Al"), variant="secondary", icon_name="refresh")
         self._bind_text(self.btn_restore_history.setText, "Metni Geri Al")
         self.btn_play_history = ActionButton(t("Çal"), variant="secondary", icon_name="play")
-        self.btn_open_history = ActionButton(t("Klasörde Göster"), variant="ghost", icon_name="folder-open")
-        self.btn_delete_history = ActionButton(t("Sil"), variant="destructive", icon_name="delete")
+        self.btn_open_history = ActionButton(t("Klasörde Göster"), variant="ghost", size="small", icon_name="folder-open")
+        self.btn_delete_history = ActionButton(t("Sil"), variant="destructive", size="small", icon_name="delete")
         self._bind_text(self.btn_delete_history.setText, "Sil")
-        self.btn_bulk_delete_history = ActionButton(t("Toplu Sil"), variant="ghost", icon_name="delete")
+        self.btn_bulk_delete_history = ActionButton(t("Toplu Sil"), variant="ghost", size="small", icon_name="delete")
         self._bind_text(self.btn_bulk_delete_history.setText, "Toplu Sil")
         detail_actions.addWidget(self.btn_regenerate_history, 0, 0)
         detail_actions.addWidget(self.btn_restore_history, 0, 1)
@@ -1077,7 +1084,7 @@ class MainWindow(QMainWindow):
         detail_actions.addWidget(self.btn_bulk_delete_history, 1, 2)
         detail_card.content_layout.addLayout(detail_actions)
         detail_card.content_layout.addStretch(1)
-        history_layout.addWidget(detail_card, stretch=3)
+        history_layout.addWidget(detail_card, stretch=7)
         return history_tab
 
     def _build_compress_page(self) -> QScrollArea:
@@ -1108,6 +1115,8 @@ class MainWindow(QMainWindow):
         self._tool_buttons[0].setChecked(True)
         tools_list.addStretch(1)
         tools_card.content_layout.addLayout(tools_list)
+        tools_card.setFixedWidth(210)
+        tools_card.setObjectName("subNavPanel")
         compress_layout.addWidget(tools_card)
 
         # Tool stack
@@ -1207,6 +1216,8 @@ class MainWindow(QMainWindow):
                 spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
             )
             card = SectionCard(spec.label, engine_registry.capabilities_text(spec))
+            if not usable:
+                card.setProperty("unavailable", True)
             row = QHBoxLayout()
             row.setSpacing(10)
 
@@ -1227,7 +1238,7 @@ class MainWindow(QMainWindow):
             row.addLayout(info, stretch=1)
 
             status = StatusPill(state.status_text(), "neutral")
-            row.addWidget(status)
+            card.add_header_widget(status)
             row.addSpacing(6)
 
             progress = QProgressBar()
@@ -1276,7 +1287,11 @@ class MainWindow(QMainWindow):
         self._bind_text(self.btn_model_refresh.setText, "Yenile")
         self.btn_model_refresh.clicked.connect(self._refresh_models_page)
         folder_row.addWidget(self.btn_model_refresh)
-        folder_card.content_layout.addLayout(folder_row)
+        folder_strip = QFrame()
+        folder_strip.setObjectName("metaStrip")
+        folder_strip.setLayout(folder_row)
+        folder_strip.layout().setContentsMargins(10, 6, 10, 6)
+        folder_card.content_layout.addWidget(folder_strip)
 
         self.model_disk_label = QLabel("")
         self.model_disk_label.setObjectName("modelMeta")
