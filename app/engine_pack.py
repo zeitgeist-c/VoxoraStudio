@@ -33,11 +33,12 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .operations import discard_tree, staging_dir
 
 log = logging.getLogger(__name__)
 
@@ -243,7 +244,11 @@ def verify_pack(pack_path: Path | str, progress=None) -> Manifest:
         raise EnginePackError("Motor paketi boş.")
     if size > MAX_PACK_BYTES:
         raise EnginePackError("Motor paketi beklenenden büyük; indirme bozulmuş olabilir.")
-    with zipfile.ZipFile(path) as archive:
+    try:
+        archive_cm = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise EnginePackError("Motor paketi bozuk: ZIP açılamadı.") from exc
+    with archive_cm as archive:
         bad = archive.testzip()
         if bad:
             raise EnginePackError(f"Motor paketi bozuk (ilk hatalı dosya: {bad}).")
@@ -317,12 +322,11 @@ def install_pack(
 
     target = engine_root(manifest.engine)
     target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{manifest.engine}-", dir=target.parent))
     # The payload extracts straight under site-packages: the directory added to sys.path while
     # the added folder is this one.
-    packages_dir = staging / "site-packages"
+    with staging_dir(prefix=f".{manifest.engine}-", parent=target.parent) as staging:
+        packages_dir = staging / "site-packages"
 
-    try:
         with zipfile.ZipFile(path) as archive:
             # ONLY files listed in the manifest are extracted. An off-manifest
             # an input (e.g. a ``*.pth`` landing in site-packages) runs code at Python startup;
@@ -361,7 +365,7 @@ def install_pack(
         if target.exists():
             old = target.with_name(f"{target.name}.old-{os.getpid()}")
             if old.exists():
-                shutil.rmtree(old, ignore_errors=True)
+                discard_tree(old)
             os.replace(target, old)
         try:
             os.replace(staging, target)
@@ -371,10 +375,7 @@ def install_pack(
                 os.replace(old, target)
             raise
         if old is not None:
-            shutil.rmtree(old, ignore_errors=True)
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+            discard_tree(old)
     log.info(
         "Motor paketi kuruldu: %s %s (%d dosya)",
         manifest.engine, manifest.engine_version, manifest.file_count,

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app import downloader, engine_pack, engines as engine_registry
+from app.operations import discard
 from i18n import t
 
 log = logging.getLogger(__name__)
@@ -237,7 +238,7 @@ def install_engine(
             pack_path,
             expected_sha256=str(runtime.get("sha256") or "") or None,
         )
-        pack_path.unlink(missing_ok=True)
+        discard(pack_path)
 
     # 2) Weights
     if not _weights_ready(engine):

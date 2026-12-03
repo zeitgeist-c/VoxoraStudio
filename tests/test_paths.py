@@ -74,6 +74,15 @@ class PackageRootTests(unittest.TestCase):
             self.assertEqual(paths.outputs_dir(), root / "outputs")
             self.assertEqual(paths.updates_dir(), root / "updates")
 
+    def test_default_output_dir_never_under_program_files(self):
+        from app import main_window
+
+        local = Path(r"C:\Users\test\AppData\Local")
+        with patch.object(paths, "_is_frozen", return_value=True), \
+                patch.dict("os.environ", {"LOCALAPPDATA": str(local)}):
+            directory = Path(main_window.MainWindow._default_output_dir(None))
+        self.assertEqual(directory, local / "VoxoraStudio" / "outputs")
+
 
 class BundledModelResolutionTests(unittest.TestCase):
     """EMA ağırlığı pakette varsa ağa HİÇ çıkılmamalı."""

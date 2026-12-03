@@ -22,10 +22,11 @@ import json
 import logging
 import re
 import shutil
-import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+
+from .operations import discard_tree, staging_dir
 
 log = logging.getLogger(__name__)
 
@@ -123,37 +124,48 @@ def stage(archive: Path, manifest: DeltaManifest,
     Doğrulama başarısızsa geçici klasör silinir ve ``DeltaError`` yükseltilir;
     program klasörüne hiçbir şey yazılmamış olur.
     """
-    stage_dir = stage_dir or Path(tempfile.mkdtemp(prefix="voxora-delta-"))
+    if stage_dir is None:
+        try:
+            with staging_dir(prefix="voxora-delta-") as fresh:
+                _extract_verified(archive, manifest, fresh)
+                return fresh
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise DeltaError("Delta paketi açılamadı.") from exc
     try:
-        with zipfile.ZipFile(archive) as zf:
-            for entry in manifest.files:
-                name = str(entry["path"])
-                member = FILES_PREFIX + name
-                if member not in zf.namelist():
-                    raise DeltaError(f"Delta paketinde dosya eksik: {name}")
-                target = stage_dir / Path(*PurePosixPath(name).parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member) as source, target.open("wb") as out:
-                    shutil.copyfileobj(source, out, 1024 * 1024)
-                expected = str(entry.get("sha256") or "")
-                if expected and _sha256_of(target).lower() != expected.lower():
-                    raise DeltaError(f"Delta dosyası doğrulanamadı: {name}")
-        # The manifest the helper will read (verified files only).
-        (stage_dir / MANIFEST_NAME).write_text(
-            json.dumps({
-                "version": manifest.version,
-                "base_version": manifest.base_version,
-                "files": manifest.files,
-                "removed": manifest.removed,
-            }, ensure_ascii=False, indent=2),
-            encoding="utf-8")
+        _extract_verified(archive, manifest, stage_dir)
     except (zipfile.BadZipFile, OSError) as exc:
-        shutil.rmtree(stage_dir, ignore_errors=True)
+        discard_tree(stage_dir)
         raise DeltaError("Delta paketi açılamadı.") from exc
     except DeltaError:
-        shutil.rmtree(stage_dir, ignore_errors=True)
+        discard_tree(stage_dir)
         raise
     return stage_dir
+
+
+def _extract_verified(archive: Path, manifest: DeltaManifest, stage_dir: Path) -> None:
+    """Arşiv içeriğini geçici klasöre çıkar ve özetleri doğrula."""
+    with zipfile.ZipFile(archive) as zf:
+        for entry in manifest.files:
+            name = str(entry["path"])
+            member = FILES_PREFIX + name
+            if member not in zf.namelist():
+                raise DeltaError(f"Delta paketinde dosya eksik: {name}")
+            target = stage_dir / Path(*PurePosixPath(name).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(member) as source, target.open("wb") as out:
+                shutil.copyfileobj(source, out, 1024 * 1024)
+            expected = str(entry.get("sha256") or "")
+            if expected and _sha256_of(target).lower() != expected.lower():
+                raise DeltaError(f"Delta dosyası doğrulanamadı: {name}")
+    # The manifest the helper will read (verified files only).
+    (stage_dir / MANIFEST_NAME).write_text(
+        json.dumps({
+            "version": manifest.version,
+            "base_version": manifest.base_version,
+            "files": manifest.files,
+            "removed": manifest.removed,
+        }, ensure_ascii=False, indent=2),
+        encoding="utf-8")
 
 
 def apply_staged(stage_dir: Path, manifest: DeltaManifest,

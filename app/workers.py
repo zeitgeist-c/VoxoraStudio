@@ -13,7 +13,6 @@ import contextlib
 import logging
 import re
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -33,6 +32,7 @@ import audio_compressor
 from tts_engine import TTSEngine
 
 from . import updater
+from .operations import CancelToken, ProgressThrottle
 
 __all__ = ["TqdmProgressBridge", "SynthWorker", "EngineLoader", "CompressWorker",
            "UpdateWorker", "ModelInstallWorker"]
@@ -105,10 +105,13 @@ class SynthWorker(QThread):
         self.engine = engine
         self.chunks = chunks
         self.settings = settings
-        self._cancel_requested = False
+        self._cancel = CancelToken()
 
     def request_cancel(self):
-        self._cancel_requested = True
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
 
     def run(self):
         try:
@@ -120,7 +123,7 @@ class SynthWorker(QThread):
             sr = None
             total = len(self.chunks)
             for index, text_chunk in enumerate(self.chunks, start=1):
-                if self._cancel_requested:
+                if self._cancel.is_cancelled():
                     self.cancelled.emit(_t("Üretim kullanıcı tarafından durduruldu."))
                     return
 
@@ -137,7 +140,7 @@ class SynthWorker(QThread):
                     }
                     engine_settings = {k: v for k, v in raw.items() if k in allowed}
                     wav, s = self.engine.synthesize(text_chunk, **engine_settings)
-                if self._cancel_requested:
+                if self._cancel.is_cancelled():
                     self.cancelled.emit(_t("Üretim kullanıcı tarafından durduruldu."))
                     return
                 elapsed = time.perf_counter() - started_at
@@ -177,10 +180,13 @@ class ModelInstallWorker(QThread):
     def __init__(self, engine: str, parent=None):
         super().__init__(parent)
         self._engine = engine
-        self._stop = threading.Event()
+        self._cancel = CancelToken()
 
     def request_cancel(self) -> None:
-        self._stop.set()
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
 
     def run(self) -> None:
         from app import downloader, engines as engine_registry, model_manager
@@ -190,7 +196,7 @@ class ModelInstallWorker(QThread):
             state = model_manager.install_engine(
                 self._engine,
                 on_progress=self._on_progress,
-                should_stop=self._stop.is_set,
+                should_stop=self._cancel.should_stop,
             )
         except downloader.Cancelled:
             self.cancelled.emit(self._engine)
@@ -199,13 +205,16 @@ class ModelInstallWorker(QThread):
             log.exception("Motor kurulumu başarısız: %s", self._engine)
             self.failed.emit(self._engine, str(exc))
             return
-        if self._stop.is_set():
+        if self._cancel.is_cancelled():
             self.cancelled.emit(self._engine)
             return
         self.ok.emit(self._engine, f"{label} kuruldu — {state.size_label}")
 
     def _on_progress(self, update) -> None:
-        if self._stop.is_set():
+        # İndirici zaten kısıtlar (connecting/verifying zorunlu); burada
+        # ikinci filtre faz bildirimlerini yutardı (özellikle toplam
+        # bilinmezken). Her bildirim arayüze aynen iletilir.
+        if self._cancel.is_cancelled():
             return
         filename = update.filename or ""
         if update.phase == "verifying":
@@ -264,14 +273,17 @@ class CompressWorker(QThread):
         self.bitrate = bitrate
         self.channels = channels
         self.output_dir = output_dir
-        self._cancel_requested = False
+        self._cancel = CancelToken()
 
     def request_cancel(self):
-        self._cancel_requested = True
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
 
     def run(self):
         for path in self.file_paths:
-            if self._cancel_requested:
+            if self._cancel.is_cancelled():
                 self.cancelled.emit()
                 return
             try:
@@ -294,7 +306,7 @@ class CompressWorker(QThread):
                     error=str(exc),
                 )
             self.file_done.emit(result)
-        if self._cancel_requested:
+        if self._cancel.is_cancelled():
             self.cancelled.emit()
             return
         self.all_finished.emit()
@@ -316,8 +328,6 @@ class UpdateWorker(QThread):
     phase = pyqtSignal(str)             # "verify" (summary verification)
     installed = pyqtSignal(str, str)    # version, downloaded file path
 
-    _PROGRESS_INTERVAL = 0.15           # ~6 GUI updates per second are enough
-
     def __init__(self, current: str, mode: str = "check", info=None,
                  use_delta: bool = False, parent=None):
         super().__init__(parent)
@@ -325,19 +335,19 @@ class UpdateWorker(QThread):
         self._mode = mode
         self._info = info
         self._use_delta = use_delta
-        self._cancel = threading.Event()
+        self._cancel = CancelToken()
         self._meter = updater.RateMeter()
-        self._last_emit = 0.0
+        self._throttle = ProgressThrottle()
 
     def is_delta(self) -> bool:
         """Bu worker delta paketi mi indiriyor?"""
         return bool(self._use_delta)
 
     def request_cancel(self):
-        self._cancel.set()
+        self._cancel.request_cancel()
 
     def is_cancelled(self) -> bool:
-        return self._cancel.is_set()
+        return self._cancel.is_cancelled()
 
     def run(self):
         if self._mode == "install":
@@ -362,7 +372,7 @@ class UpdateWorker(QThread):
                 updater.download(info, target, progress=self._progress,
                                  cancel=self._cancel, phase=self.phase.emit)
         except updater.UpdateError as exc:
-            if self._cancel.is_set():
+            if self._cancel.is_cancelled():
                 log.info("güncelleme indirmesi iptal edildi")
                 return
             self.failed.emit(str(exc))
@@ -378,6 +388,5 @@ class UpdateWorker(QThread):
         # the worker thread must not drown in every 256 KB chunk.
         now = time.monotonic()
         self._meter.add(done, now)
-        if done == total or now - self._last_emit >= self._PROGRESS_INTERVAL:
-            self._last_emit = now
+        if self._throttle.ready(done, total, now):
             self.progress.emit(done, total, self._meter.rate())

@@ -59,7 +59,6 @@ from config import (
     DEFAULT_ENGINE,
     DEFAULT_MP3_BITRATE,
     DEFAULT_OPUS_BITRATE,
-    DEFAULT_OUTPUT_DIR,
     DEFAULT_OUTPUT_FORMAT,
     OUTPUT_FORMAT_EXTENSIONS,
     OUTPUT_FORMAT_MP3,
@@ -1895,6 +1894,7 @@ class MainWindow(QMainWindow):
             self.hide()
             return
         if self._close_finalized:
+            self._settings_saved_on_close = False
             self._save_before_close()
             audio_player.stop()
             event.accept()
@@ -1931,6 +1931,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._close_finalized = True
+        self._settings_saved_on_close = False
         self._save_before_close()
         audio_player.stop()
         event.accept()
@@ -2229,12 +2230,14 @@ class MainWindow(QMainWindow):
             self._switch_page(labels.index("Ayarlar"))
 
     def _quit_from_tray(self):
-        self._close_finalized = True
-        self._save_before_close()
-        audio_player.stop()
-        if getattr(self, "_tray_icon", None) is not None:
-            self._tray_icon.hide()
-        QApplication.quit()
+        # Tepsiden çıkış da normal kapanış akışından geçmeli: çalışan işçi
+        # koruması atlanmamalı, geçmiş ve sayaç son haliyle kaydedilmeli.
+        tray = getattr(self, "_tray_icon", None)
+        if tray is not None:
+            tray.hide()
+        self.show()
+        self.raise_()
+        self.close()
 
     def _should_minimize_to_tray(self) -> bool:
         """Kapatma olayında pencereyi gizlemeli miyiz?
@@ -2268,6 +2271,7 @@ class MainWindow(QMainWindow):
             "mp3_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_MP3, DEFAULT_MP3_BITRATE),
             "opus_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_OPUS, DEFAULT_OPUS_BITRATE),
             "theme": self.theme_combo.currentData() if hasattr(self, "theme_combo") else "dark",
+            "production_count": self.production_count,
             "output_dir": self.output_dir,
             "compress_output_dir": self.compress_output_dir if hasattr(self, "compress_output_dir") else None,
             "compress_bitrate": self.compress_bitrate_combo.currentData() if hasattr(self, "compress_bitrate_combo") else "48k",
@@ -2310,11 +2314,10 @@ class MainWindow(QMainWindow):
         self._save_current_settings()
 
     def _default_output_dir(self) -> str:
-        app_dir = os.path.dirname(os.path.abspath(__file__))
-        # main_window.py lives under app/; outputs go to the project root outputs/
-        # Go one directory up and use config.DEFAULT_OUTPUT_DIR there.
-        project_root = os.path.dirname(app_dir)
-        return os.path.join(project_root, DEFAULT_OUTPUT_DIR)
+        from app import paths as app_paths
+        # outputs her zaman yazılabilir kullanıcı veri kökündedir
+        # (kaynakta depo kökü, kurulu pakette %LOCALAPPDATA%).
+        return str(app_paths.outputs_dir())
 
     def _refresh_output_dir_label(self):
         if hasattr(self, "output_dir_label"):

@@ -189,6 +189,29 @@ class StageApplyTests(unittest.TestCase):
                 delta.stage(broken, manifest)
             self.assertEqual(list(target.iterdir()), [])  # hedefe dokunulmadı
 
+    def test_corrupt_archive_auto_dir_raises_delta_error(self):
+        """Otomatik klasör yolu da bozuk arşivde DeltaError vermeli.
+
+        Regresyon: yalnız verilen-klasör yolu BadZipFile/OSError'ı
+        DeltaError'a sarıyordu; otomatik yol ham iletiyordu.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = delta.DeltaManifest(
+                version="1.1.0", base_version="1.0.0",
+                files=[{"path": "_internal/a.dll", "sha256": "", "size": 3}],
+                removed=[], total_bytes=3)
+            temp_root = Path(tempfile.gettempdir())
+            before = set(temp_root.glob("voxora-delta-*"))
+            broken = root / "bozuk.vxd"
+            broken.write_bytes(b"not a zip")
+            with self.assertRaises(delta.DeltaError):
+                delta.stage(broken, manifest)
+            missing = root / "yok.vxd"
+            with self.assertRaises(delta.DeltaError):
+                delta.stage(missing, manifest)
+            self.assertEqual(set(temp_root.glob("voxora-delta-*")) - before, set())
+
     def test_apply_renames_before_replacing(self):
         """Var olan dosya önce `.old`a taşınır, sonra yenisi yerine konur.
 

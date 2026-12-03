@@ -30,6 +30,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from .operations import ProgressThrottle
+
 log = logging.getLogger(__name__)
 
 __all__ = [
@@ -46,8 +48,6 @@ _TIMEOUT = 60
 _USER_AGENT = "VoxoraStudio/1.0 (+https://github.com/zeitgeist-c/VoxoraStudio)"
 #: attempts per file (resuming where it left off).
 _ATTEMPTS = 3
-#: progress signal emitted at most this often (seconds).
-_PROGRESS_INTERVAL = 0.15
 
 
 class DownloadError(Exception):
@@ -140,13 +140,13 @@ def download_file(
 
     started = time.monotonic()
     received = 0
-    last_notice = 0.0
+    throttle = ProgressThrottle()
     completed_base = offset
 
     def report(phase: str = "download", force: bool = False):
-        nonlocal last_notice
         now = time.monotonic()
-        if on_progress and (force or now - last_notice >= _PROGRESS_INTERVAL):
+        if on_progress and throttle.ready(completed_base + received,
+                                          expected_size, now, force=force):
             elapsed = max(now - started, 0.001)
             speed = received / elapsed
             remaining = None
@@ -160,7 +160,6 @@ def download_file(
                 filename=target.name,
                 phase=phase,
             ))
-            last_notice = now
 
     def check():
         if should_stop is not None and should_stop():

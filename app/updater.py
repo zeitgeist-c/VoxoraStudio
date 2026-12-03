@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .branding import TECHNICAL_NAME, __version__
+from .operations import discard
 
 RELEASE_REPO = "zeitgeist-c/VoxoraStudio"
 API_LATEST = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
@@ -295,7 +296,8 @@ def download(info: UpdateInfo, dest: Path, progress=None, cancel=None,
     """Kurulum dosyasını dest'e akıt; boyut ve SHA-256 doğrulanmadan dosya kalmaz.
 
     Yarım ya da oynanmış dosya çalıştırılamaz; doğrulama hatası ya da iptal
-    dosyayı siler. `cancel`, ilerleme geri çağrısının yokladığı threading.Event.
+    dosyayı siler. `cancel`, ``is_set()`` yoklanan iptal bayrağıdır
+    (threading.Event ya da operations.CancelToken).
     `phase` verilirse "verify" ile özet doğrulamasının başladığını duyurur.
     """
     class Cancelled(Exception):
@@ -325,19 +327,19 @@ def download(info: UpdateInfo, dest: Path, progress=None, cancel=None,
                 except Cancelled:
                     pass
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        dest.unlink(missing_ok=True)
+        discard(dest)
         raise UpdateError(t("Güncelleme indirmesi yarıda kesildi.")) from exc
     if cancel is not None and cancel.is_set():
-        dest.unlink(missing_ok=True)
+        discard(dest)
         raise UpdateError("indirme iptal edildi")
     if info.size and written != info.size:
-        dest.unlink(missing_ok=True)
+        discard(dest)
         raise UpdateError(t("İndirme dosya tamamlanmadan bitti."))
     if phase:
         phase("verify")
     actual = _sha256_of(dest)
     if actual.lower() != info.sha256.lower():
-        dest.unlink(missing_ok=True)
+        discard(dest)
         raise UpdateError(t("İndirilen dosyanın sağlama toplamı uyuşmuyor."))
     return dest
 

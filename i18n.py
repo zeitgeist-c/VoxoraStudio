@@ -57,6 +57,9 @@ def t(key, _fmt=True, **kwargs):
         return out
 
 
+# Packaging audit hook: a catalogue module that fails to import is listed here.
+LOAD_ERRORS = []
+
 TABLES = {}
 for _code, _parts in {
     "en": ("EN", "EN2", "EN3", "EN4", "EN5"),
@@ -74,12 +77,12 @@ for _code, _parts in {
 }.items():
     _merged = {}
     for _part in _parts:
-        _merged.update(getattr(i18n_strings_tables, _part))
+        try:
+            _merged.update(getattr(i18n_strings_tables, _part))
+        except AttributeError as exc:
+            LOAD_ERRORS.append(f"{_code}.{_part}: {exc}")
     TABLES[_code] = _merged
 TABLES["tr"] = {}
-
-# Packaging audit hook: a catalogue module that fails to import is listed here.
-LOAD_ERRORS = []
 
 def ui_languages():
     return list(LANGUAGES)

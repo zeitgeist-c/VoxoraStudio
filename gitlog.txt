@@ -1,6 +1,13 @@
 Voxora Studio versiyon günlüğü
 =======================
 
+v0.8.0 (2026-12-03) — Shared operation helpers refactor (cancel/progress/cleanup)
+- New app/operations.py: CancelToken, ProgressThrottle, discard/discard_tree/staging_dir shared by workers, downloaders, and staging flows.
+- workers/downloader/updater/delta/engine_pack refactored onto the shared helpers; behavior preserved (in-progress .part kept, unverified installs removed).
+- main_window: tray close flow, settings snapshot, and default output dir updates; installer English KeepData string fix.
+- i18n catalog and path/delta tests extended.
+- Gates: full suite green (214 passed); PyInstaller + Inno Setup build verified, SHA-256 matched.
+
 v0.7.9 (2026-12-03) — New UI design system (redesigned theme, widgets, icons)
 - Design system replaced from external design files: theme.py (new dark tokens, full QSS refresh), widgets.py (card header actions, glow ActionButton), icons.py (refined palette and stroke).
 - main_window hooks for the new language: metaStrip strips, subNavPanel side menus (210 px), archive 4:7 split, small action buttons, model status pills in card headers, unavailable state for unsupported engines.
