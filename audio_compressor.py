@@ -50,14 +50,16 @@ def _ffmpeg_path() -> str:
 
 def ffmpeg_available() -> bool:
     try:
-        subprocess.run(
+        result = subprocess.run(
             [_ffmpeg_path(), "-version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             creationflags=_no_window_flags(),
         )
-        return True
+        return result.returncode == 0
     except Exception:
         return False
 
@@ -146,6 +148,8 @@ def compress_to_opus(
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=300,
             creationflags=_no_window_flags(),
         )

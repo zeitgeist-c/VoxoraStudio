@@ -6,6 +6,7 @@ therefore pick up a theme change without every caller having to replace its
 """
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -118,9 +119,16 @@ def _application_color(role: str) -> str:
     return _DEFAULT_ICON_COLORS[role]
 
 
-def _svg_pixmap(name: str, color: str, size: QSize, stroke_width: float) -> QPixmap:
-    width = max(1, size.width())
-    height = max(1, size.height())
+def _svg_pixmap(
+    name: str,
+    color: str,
+    size: QSize,
+    stroke_width: float,
+    dpr: float = 1.0,
+) -> QPixmap:
+    scale = max(1.0, float(dpr or 1.0))
+    width = max(1, math.ceil(size.width() * scale))
+    height = max(1, math.ceil(size.height() * scale))
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 24 24" fill="none" stroke="{color}" '
@@ -129,6 +137,8 @@ def _svg_pixmap(name: str, color: str, size: QSize, stroke_width: float) -> QPix
     )
     pixmap = QPixmap()
     pixmap.loadFromData(svg.encode("utf-8"), "SVG")
+    if scale != 1.0:
+        pixmap.setDevicePixelRatio(scale)
     return pixmap
 
 
@@ -183,7 +193,16 @@ class _ThemeIconEngine(QIconEngine):
         mode: QIcon.Mode,
         state: QIcon.State,
     ) -> None:
-        painter.drawPixmap(rect, self.pixmap(rect.size(), mode, state))
+        device = painter.device()
+        dpr = device.devicePixelRatioF() if device is not None else 1.0
+        pm = _svg_pixmap(
+            self.name,
+            self._color(mode, state),
+            rect.size(),
+            self.stroke_width,
+            dpr=dpr,
+        )
+        painter.drawPixmap(rect, pm)
 
 
 def action_icon(

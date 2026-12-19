@@ -27,7 +27,7 @@ if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
 
 if not exist "%PYEXE%" (
     echo [ERROR] Virtualenv not found. Run setup.bat first.
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
@@ -36,18 +36,38 @@ echo Voxora Studio .exe + setup build  (v%APP_VERSION%)
 echo ============================================================
 echo.
 
-echo [1/6] Verifying required imports...
+REM Bundled ffmpeg/ffprobe pin (Gyan essentials pair; snapshot pair is not packaged).
+set "EXPECTED_FFMPEG_VERSION=9.1-essentials_build-www.gyan.dev"
+set "EXPECTED_FFMPEG_SHA256=ED8F66CB877087A96F5BBB40A2944F0E764F2AD8870D5CB647360D912E62BC07"
+set "EXPECTED_FFPROBE_SHA256=DF0199F606FAA88E9AD192732A7C3987ACFB647663534C297772E17730611A08"
+if not exist "bin\ffmpeg.exe" goto ffmpeg_pin_fail
+if not exist "bin\ffprobe.exe" goto ffmpeg_pin_fail
+for /f "delims=" %%V in ('bin\ffmpeg.exe -version 2^>nul ^| findstr /b "ffmpeg version"') do set "FFMPEG_LINE=%%V"
+echo %FFMPEG_LINE% | findstr /c:"%EXPECTED_FFMPEG_VERSION%" >nul || goto ffmpeg_pin_fail
+for /f "tokens=1" %%H in ('certutil -hashfile "bin\ffmpeg.exe" SHA256 ^| findstr /v ":"') do set "ACTUAL_FFMPEG_SHA256=%%H"
+if /i not "%ACTUAL_FFMPEG_SHA256%"=="%EXPECTED_FFMPEG_SHA256%" goto ffmpeg_pin_fail
+for /f "tokens=1" %%H in ('certutil -hashfile "bin\ffprobe.exe" SHA256 ^| findstr /v ":"') do set "ACTUAL_FFPROBE_SHA256=%%H"
+if /i not "%ACTUAL_FFPROBE_SHA256%"=="%EXPECTED_FFPROBE_SHA256%" goto ffmpeg_pin_fail
+echo [OK] Bundled ffmpeg/ffprobe pin verified (%EXPECTED_FFMPEG_VERSION%)
+goto ffmpeg_pin_ok
+:ffmpeg_pin_fail
+echo [ERROR] Bundled ffmpeg/ffprobe pin mismatch. Expected %EXPECTED_FFMPEG_VERSION% with pinned SHA256 values.
+if not defined VOXORA_NONINTERACTIVE pause
+exit /b 1
+:ffmpeg_pin_ok
+
+echo [1/7] Verifying required imports...
 REM EMA-ONNX-only build: torch/chatterbox/torchaudio NEVER ENTER the package.
 REM Downloadable engines (.vxp) bring their own libraries.
 "%PYEXE%" -c "import PyQt6, sounddevice, soundfile, pydub, send2trash, numpy, onnxruntime, PyInstaller, normalizer_tr; print('[OK] All imports fine (no torch, EMA ONNX)')"
 if errorlevel 1 (
     echo [ERROR] Import check failed. Run setup.bat first.
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
 echo.
-echo [2/6] Starting the PyInstaller build...
+echo [2/7] Starting the PyInstaller build...
 echo NOTE: this takes ~10-20 minutes.
 echo.
 
@@ -95,7 +115,7 @@ REM Language catalogue is a single static module now; no extra hidden imports ne
 
 if errorlevel 1 (
     echo [ERROR] Build failed. Check the error message above.
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
@@ -104,12 +124,12 @@ if errorlevel 1 exit /b 1
 
 if not exist "dist\VoxoraStudio\%APP_EXE%" (
     echo [ERROR] Expected EXE missing: dist\VoxoraStudio\%APP_EXE%
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
 echo.
-echo [3/6] Versioning the package folder...
+echo [3/7] Versioning the package folder...
 REM `move /y` can report "Access denied" on a folder target (Defender scan);
 REM Python shutil.move does the same job reliably.
 REM NOTE: when the target folder exists, shutil.move opens it INSIDE
@@ -117,7 +137,7 @@ REM (dist\X\VoxoraStudio\...). So the target is deleted FIRST, then moved.
 "%PYEXE%" -c "import shutil;from pathlib import Path;src=Path(r'dist\VoxoraStudio');dst=Path(r'dist\%PACKAGE_STEM%');shutil.rmtree(dst, ignore_errors=True);assert not dst.exists(), 'target not deleted: '+str(dst);shutil.move(str(src), str(dst));print('package:', dst)" 
 if errorlevel 1 (
     echo [ERROR] dist\VoxoraStudio -^> dist\%PACKAGE_STEM% move failed.
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
@@ -127,36 +147,47 @@ if exist "dist\%PACKAGE_STEM%\_internal\logs" rmdir /s /q "dist\%PACKAGE_STEM%\_
 if exist "dist\%PACKAGE_STEM%\_internal\outputs" rmdir /s /q "dist\%PACKAGE_STEM%\_internal\outputs"
 
 echo.
-echo [4/6] Compiling the setup file (Inno Setup)...
+echo [4/7] Compiling the setup file (Inno Setup)...
 if not exist "%ISCC%" (
     echo [ERROR] Inno Setup not found. Install: winget install JRSoftware.InnoSetup
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 if not exist "release" mkdir "release"
 "%ISCC%" /Qp "installer\VoxoraStudio.iss" /DAppVersion=%APP_VERSION% /DSourceDir="%CD%\dist\%PACKAGE_STEM%"
 if errorlevel 1 (
     echo [ERROR] Setup file failed to compile.
-    pause
+    if not defined VOXORA_NONINTERACTIVE pause
     exit /b 1
 )
 
 echo.
-echo [5/6] Checksum and size...
-"%PYEXE%" -c "import hashlib,pathlib; p=pathlib.Path(r'release\VoxoraStudio-%APP_VERSION%.exe'); h=hashlib.sha256(p.read_bytes()).hexdigest(); print(f'{p}  {p.stat().st_size/1048576:.1f} MB'); print('SHA256', h)"
+echo [5/7] Building portable ZIP package...
+"%PYEXE%" scripts\make_portable_zip.py --version "%APP_VERSION%" --source "dist\%PACKAGE_STEM%" --output "release\VoxoraStudio-%APP_VERSION%-portable.zip"
+if errorlevel 1 (
+    echo [ERROR] Portable ZIP build failed.
+    if not defined VOXORA_NONINTERACTIVE pause
+    exit /b 1
+)
 
 echo.
-echo [6/6] Delta update package (diff against the previous version, if any)...
+echo [6/7] Checksum and size...
+"%PYEXE%" -c "import hashlib,pathlib; p=pathlib.Path(r'release\VoxoraStudio-%APP_VERSION%.exe'); h=hashlib.sha256(p.read_bytes()).hexdigest(); s=p.with_name(p.name+'.sha256'); s.write_text(f'{h}  {p.name}\n', encoding='utf-8'); print(f'{p}  {p.stat().st_size/1048576:.1f} MB'); print('SHA256', h)"
+
+echo.
+echo [7/7] Delta update package (diff against the previous version, if any)...
 "%PYEXE%" scripts\make_delta_candidates.py "%APP_VERSION%"
 
 echo.
 echo ============================================================
 echo Build done.
 echo   Package folder : dist\%PACKAGE_STEM%\%APP_EXE%
-echo   Setup file: release\VoxoraStudio-%APP_VERSION%.exe
+echo   Setup file     : release\VoxoraStudio-%APP_VERSION%.exe
+echo   Portable ZIP   : release\VoxoraStudio-%APP_VERSION%-portable.zip
 echo ============================================================
 echo.
 echo Install: double-click the setup file. Program Files'a kurulur,
 echo settings and outputs stay under %%LOCALAPPDATA%%\VoxoraStudio.
+echo Portable: extract the portable ZIP anywhere; data stays in .\data\.
 echo.
-pause
+if not defined VOXORA_NONINTERACTIVE pause

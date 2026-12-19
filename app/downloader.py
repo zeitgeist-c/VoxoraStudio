@@ -19,6 +19,7 @@ Desen WordArc'ta sınanmıştır:
 from __future__ import annotations
 from i18n import t
 
+import http.client
 import json
 import logging
 import os
@@ -204,7 +205,24 @@ def download_file(
             return target
         except Cancelled:
             raise
-        except (urllib.error.URLError, TimeoutError, OSError, DownloadError) as exc:
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and part.is_file():
+                part.unlink(missing_ok=True)
+                offset = 0
+                completed_base = 0
+                received = 0
+            if attempt == _ATTEMPTS - 1:
+                raise DownloadError(
+                    t("İndirme tamamlanamadı: {name}\n{exc}", name=target.name, exc=exc)
+                ) from exc
+            log.warning("İndirme yeniden denenecek (%d/%d): %s", attempt + 1, _ATTEMPTS, exc)
+            for _ in range(5 * (attempt + 1)):
+                check()
+                time.sleep(0.2)
+            offset = part.stat().st_size if part.is_file() else 0
+            completed_base = offset
+            received = 0
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, DownloadError) as exc:
             # Corrupt content downloads corrupt again next time: drop the half file so
             # so the retry makes a clean download.
             if isinstance(exc, DownloadError) and part.is_file():
@@ -283,7 +301,7 @@ def download_hf_model(
     target_dir = Path(destination)
     target_dir.mkdir(parents=True, exist_ok=True)
     manifest = _hf_manifest(repo_id)
-    revision = str(manifest.get("sha") or "")
+    revision = str(manifest.get("sha") or "main")
     siblings = manifest.get("siblings") or []
     wanted = list(allow_patterns or [row.get("rfilename", "") for row in siblings])
 
@@ -313,8 +331,14 @@ def download_hf_model(
     for row in rows:
         row["path"] = _safe_relative(row["path"], target_dir)
 
-    total_bytes = sum(row["size"] for row in rows)
-    free_space_for(target_dir, total_bytes)
+    remaining_bytes = 0
+    for row in rows:
+        existing = target_dir / row["path"]
+        if existing.is_file() and _matches(existing, row["size"], row["sha256"]):
+            continue
+        remaining_bytes += row["size"]
+    if remaining_bytes > 0:
+        free_space_for(target_dir, remaining_bytes)
 
     for row in rows:
         name = row["path"]

@@ -36,6 +36,9 @@ def main():
 
         raise SystemExit(delta_main(["apply_delta", *sys.argv[2:]]))
     if len(sys.argv) >= 2 and sys.argv[1] == "--apply-delta-marker":
+        if len(sys.argv) < 4:
+            print("usage: --apply-delta-marker <marker> <result_json>", file=sys.stderr)
+            raise SystemExit(2)
         from app import updater as updater_mod
 
         raise SystemExit(updater_mod.apply_delta_marker(

@@ -96,6 +96,7 @@ class VoxCpmAdapter:
             optimize=(self._device == "cuda"),  # torch.compile on CPU is meaningless/errors
             device=self._device,
         )
+        self.sample_rate = self.model_sample_rate
         self._status("VoxCPM2 hazır.")
         return self
 
@@ -120,10 +121,13 @@ class VoxCpmAdapter:
         Ses tasarımı: metnin başına parantez içinde tarif yazılır.
         """
         self.load()
+        # Ignore Chatterbox's cfg_weight (default 0.5) so VoxCPM2 keeps its
+        # calibrated cfg_value (2.0) unless an explicit VoxCPM CFG is passed.
+        cfg_value = kwargs.get("cfg_value", self._cfg_value)
         audio = self._model.generate(
             text,
             reference_wav_path=audio_prompt_path or None,
-            cfg_value=float(cfg_weight if cfg_weight is not None else self._cfg_value),
+            cfg_value=float(cfg_value),
             inference_timesteps=self._timesteps,
         )
         data = np.asarray(audio, dtype=np.float32).reshape(-1)

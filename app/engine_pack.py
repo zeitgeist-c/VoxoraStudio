@@ -280,7 +280,7 @@ def verify_pack(pack_path: Path | str, progress=None) -> Manifest:
             with archive.open(origin) as handle:
                 for block in iter(lambda: handle.read(_CHUNK), b""):
                     digest.update(block)
-            if digest.hexdigest() != expected:
+            if digest.hexdigest().lower() != expected.lower():
                 raise EnginePackError(
                     f"Motor paketi bozuk: {row['path']} özeti tutmuyor."
                 )
@@ -345,7 +345,7 @@ def install_pack(
             target_file = _safe_join(packages_dir, row["path"])
             if not target_file.is_file():
                 raise EnginePackError(f"Kurulum eksik kaldı: {row['path']}")
-            if _sha256_file(target_file) != str(row["sha256"]):
+            if _sha256_file(target_file).lower() != str(row["sha256"]).lower():
                 raise EnginePackError(f"Kurulum bozuk: {row['path']} özeti tutmuyor.")
             if progress and (index % 50 == 0 or index == total):
                 progress("Kuruluyor", index, total)

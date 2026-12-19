@@ -166,14 +166,15 @@ def queue_split_lines(text: str) -> list[str]:
 
 
 def format_bytes(count: int) -> str:
-    """Baytı insan okunur biçime çevir: 512 B, 4,6 MB, 2,99 GB."""
+    """Format bytes in a human-readable string matching the active UI locale."""
+    sep = "," if ui_language() == "tr" else "."
     if count < 1024:
         return f"{count} B"
     if count < 1024 ** 2:
         return f"{count / 1024:.0f} KB"
     if count < 1024 ** 3:
-        return f"{count / 1024 ** 2:.1f} MB".replace(".", ",")
-    return f"{count / 1024 ** 3:.2f} GB".replace(".", ",")
+        return f"{count / 1024 ** 2:.1f} MB".replace(".", sep)
+    return f"{count / 1024 ** 3:.2f} GB".replace(".", sep)
 
 
 def _as_mono(audio) -> np.ndarray:
@@ -354,6 +355,17 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 # C++ side deleted the widget: binding dead, skip quietly.
                 continue
+        if hasattr(self, "pages") and hasattr(self, "_page_meta"):
+            idx = self.pages.currentIndex()
+            if 0 <= idx < len(self._page_meta):
+                title, subtitle = self._page_meta[idx]
+                self.page_header.set_text(t(title), t(subtitle))
+        if hasattr(self, "_tray_show_action") and self._tray_show_action is not None:
+            self._tray_show_action.setText(t("Voxora Studio'yu göster"))
+        if hasattr(self, "_tray_settings_action") and self._tray_settings_action is not None:
+            self._tray_settings_action.setText(t("Ayarlar"))
+        if hasattr(self, "_tray_quit_action") and self._tray_quit_action is not None:
+            self._tray_quit_action.setText(t("Çıkış"))
 
     def _refresh_combo_texts(self) -> None:
         """Rebuild combo-box visible texts on language change (selection kept)."""
@@ -428,21 +440,23 @@ class MainWindow(QMainWindow):
         self.topbar = QFrame()
         self.topbar.setObjectName("topNav")
         topbar_row = QHBoxLayout(self.topbar)
-        topbar_row.setContentsMargins(20, 10, 20, 10)
-        topbar_row.setSpacing(16)
+        topbar_row.setContentsMargins(16, 8, 16, 8)
+        topbar_row.setSpacing(10)
         self.brand_logo = QLabel()
+        self.brand_logo.setFixedSize(32, 32)
+        self.brand_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.brand_logo.setPixmap(application_icon().pixmap(28, 28))
-        self.brand_logo.setFixedSize(30, 30)
         self.brand_logo.setToolTip(DISPLAY_NAME)
-        brand_text = QLabel(f"{BRAND_PRIMARY} <span style=\"color:{'#8B7CF6'}\">•</span> {BRAND_SECONDARY}")
-        brand_text.setObjectName("brandTitle")
+        self.brand_text = QLabel()
+        self.brand_text.setObjectName("brandTitle")
+        self._update_brand_lockup()
         self.brand_version = QLabel(f"v{__version__}")
         self.brand_version.setObjectName("brandVersion")
         self.brand_version.setToolTip(t("{DISPLAY_NAME} sürümü: {__version__}", DISPLAY_NAME=DISPLAY_NAME, __version__=__version__))
         topbar_row.addWidget(self.brand_logo)
-        topbar_row.addWidget(brand_text)
+        topbar_row.addWidget(self.brand_text)
         topbar_row.addWidget(self.brand_version)
-        topbar_row.addSpacing(14)
+        topbar_row.addSpacing(8)
 
         nav_items = [
             ("Üretim", "generate", 0),
@@ -529,7 +543,7 @@ class MainWindow(QMainWindow):
         status_row = QHBoxLayout(status_bar)
         status_row.setContentsMargins(14, 8, 14, 8)
         status_row.setSpacing(10)
-        self.engine_status_pill = StatusPill("MOTOR", "info")
+        self.engine_status_pill = StatusPill(t("MOTOR"), "info")
         self.status_label = QLabel(t("Motor yükleniyor..."))
         self.status_label.setObjectName("statusMessage")
         self.status_label.setWordWrap(True)
@@ -641,9 +655,6 @@ class MainWindow(QMainWindow):
         voice_row.addWidget(self.btn_sample_voice_text)
         voice_card.content_layout.addWidget(self.voice_label)
         voice_card.content_layout.addLayout(voice_row)
-        voice_row2 = QHBoxLayout()
-        voice_row2.setSpacing(6)
-        voice_row2.addStretch(1)
         right_col.addWidget(voice_card)
 
         # Voice design exists only in VoxCPM2: voice from description, no reference voice.
@@ -696,8 +707,8 @@ class MainWindow(QMainWindow):
         right_col.addWidget(playback_card)
         right_col.addStretch(1)
 
-        main_layout.addLayout(left_col, stretch=3)
-        main_layout.addLayout(right_col, stretch=1)
+        main_layout.addLayout(left_col, stretch=5)
+        main_layout.addLayout(right_col, stretch=2)
         return self._make_scroll_page(body)
 
     def _build_settings_page(self) -> QScrollArea:
@@ -712,14 +723,16 @@ class MainWindow(QMainWindow):
         cat_list = QVBoxLayout()
         cat_list.setSpacing(6)
         self._settings_cat_buttons = []
-        cat_items = [(t("Ses"), "sliders", 0), (t("Çıktı"), "folder", 1), (t("Görünüm"), "settings", 2), (t("Güncelleme"), "upload", 3), (t("Sıfırla"), "reset", 4)]
+        cat_items = [("Ses", "sliders", 0), ("Çıktı", "folder", 1), ("Görünüm", "settings", 2), ("Güncelleme", "upload", 3), ("Sıfırla", "reset", 4)]
+        self._settings_cat_icon_names = [icon_name for _, icon_name, _ in cat_items]
         for label, icon_name, index in cat_items:
-            button = QPushButton(label)
+            button = QPushButton(t(label))
             button.setIcon(navigation_icon(icon_name))
             button.setIconSize(QSize(17, 17))
             button.setProperty("subnav", True)
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, i=index: self._switch_settings_cat(i))
+            self._bind_text(button.setText, label)
             cat_list.addWidget(button)
             self._settings_cat_buttons.append(button)
         self._settings_cat_buttons[0].setChecked(True)
@@ -807,7 +820,7 @@ class MainWindow(QMainWindow):
         self._bind_text(lbl_hazır_ayar_lbl.setText, "Hazır ayar")
         settings_grid.addWidget(lbl_hazır_ayar_lbl, 1, 0)
         settings_grid.addWidget(self.preset_combo, 1, 1)
-        settings_grid.addWidget(self.btn_apply_preset, 1, 2, 1, 2, alignment=Qt.AlignmentFlag.AlignRight)
+        settings_grid.addWidget(self.btn_apply_preset, 1, 2, alignment=Qt.AlignmentFlag.AlignLeft)
         lbl_dil_lbl = QLabel()
         self._bind_text(lbl_dil_lbl.setText, "Dil")
         settings_grid.addWidget(lbl_dil_lbl, 2, 0)
@@ -1070,10 +1083,10 @@ class MainWindow(QMainWindow):
         self.btn_restore_history = ActionButton(t("Metni Geri Al"), variant="secondary", icon_name="refresh")
         self._bind_text(self.btn_restore_history.setText, "Metni Geri Al")
         self.btn_play_history = ActionButton(t("Çal"), variant="secondary", icon_name="play")
-        self.btn_open_history = ActionButton(t("Klasörde Göster"), variant="ghost", size="small", icon_name="folder-open")
-        self.btn_delete_history = ActionButton(t("Sil"), variant="destructive", size="small", icon_name="delete")
+        self.btn_open_history = ActionButton(t("Klasörde Göster"), variant="ghost", icon_name="folder-open")
+        self.btn_delete_history = ActionButton(t("Sil"), variant="destructive", icon_name="delete")
         self._bind_text(self.btn_delete_history.setText, "Sil")
-        self.btn_bulk_delete_history = ActionButton(t("Toplu Sil"), variant="ghost", size="small", icon_name="delete")
+        self.btn_bulk_delete_history = ActionButton(t("Toplu Sil"), variant="ghost", icon_name="delete")
         self._bind_text(self.btn_bulk_delete_history.setText, "Toplu Sil")
         detail_actions.addWidget(self.btn_regenerate_history, 0, 0)
         detail_actions.addWidget(self.btn_restore_history, 0, 1)
@@ -1084,7 +1097,8 @@ class MainWindow(QMainWindow):
         detail_card.content_layout.addLayout(detail_actions)
         detail_card.content_layout.addStretch(1)
         history_layout.addWidget(detail_card, stretch=7)
-        return history_tab
+        self._on_history_selection_changed()
+        return self._make_scroll_page(history_tab)
 
     def _build_compress_page(self) -> QScrollArea:
         """Araçlar A: sol araç listesi + seçilen aracın sayfası sağda."""
@@ -1099,16 +1113,18 @@ class MainWindow(QMainWindow):
         tools_list.setSpacing(6)
         self._tool_buttons = []
         tool_items = [
-            (t("Sıkıştır (Opus)"), "compress", 0),
-            (t("Sistem Bilgisi"), "info", 1),
+            ("Sıkıştır (Opus)", "compress", 0),
+            ("Sistem Bilgisi", "info", 1),
         ]
+        self._tool_icon_names = [icon_name for _, icon_name, _ in tool_items]
         for label, icon_name, index in tool_items:
-            button = QPushButton(label)
+            button = QPushButton(t(label))
             button.setIcon(navigation_icon(icon_name))
             button.setIconSize(QSize(17, 17))
             button.setProperty("subnav", True)
             button.setCheckable(True)
             button.clicked.connect(lambda checked=False, i=index: self._switch_tool(i))
+            self._bind_text(button.setText, label)
             tools_list.addWidget(button)
             self._tool_buttons.append(button)
         self._tool_buttons[0].setChecked(True)
@@ -1151,7 +1167,7 @@ class MainWindow(QMainWindow):
         bitrate_row = QHBoxLayout()
         bitrate_row.addWidget(QLabel("Bitrate:"))
         self.compress_bitrate_combo = QComboBox()
-        for label, val in [(t("Düşük (32 kbps)"), "32k"), ("Normal (48 kbps)", "48k"), (t("Yüksek (64 kbps)"), "64k"), (t("Çok yüksek (96 kbps)"), "96k")]:
+        for label, val in [(t("Düşük (32 kbps)"), "32k"), (t("Normal (48 kbps)"), "48k"), (t("Yüksek (64 kbps)"), "64k"), (t("Çok yüksek (96 kbps)"), "96k")]:
             self.compress_bitrate_combo.addItem(label, val)
         self.compress_bitrate_combo.setCurrentIndex(1)
         bitrate_row.addWidget(self.compress_bitrate_combo)
@@ -1175,9 +1191,9 @@ class MainWindow(QMainWindow):
         sys_col = QVBoxLayout(sys_body)
         sys_col.setContentsMargins(0, 0, 0, 0)
         sys_col.setSpacing(14)
-        sys_card = SectionCard("Sistem", "Motor, GPU, CUDA ve ffmpeg durumu.")
+        sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA ve ffmpeg durumu."))
         self.device_label = QLabel(t("Cihaz: hazırlanıyor"))
-        self.gpu_label = QLabel("GPU: kontrol ediliyor")
+        self.gpu_label = QLabel(t("GPU: kontrol ediliyor"))
         self.btn_system_info = ActionButton(t("Ayrıntılı Bilgi"), variant="secondary", icon_name="info")
         sys_card.content_layout.addWidget(self.device_label)
         sys_card.content_layout.addWidget(self.gpu_label)
@@ -1298,7 +1314,7 @@ class MainWindow(QMainWindow):
         col.addWidget(folder_card)
         col.addStretch(1)
 
-        self._refresh_models_disk_label()
+        self._refresh_models_page()
         return self._make_scroll_page(body)
 
     def _refresh_models_disk_label(self) -> None:
@@ -1344,6 +1360,8 @@ class MainWindow(QMainWindow):
             widgets["status"].set_tone(
                 "success" if state.installed else ("warning" if state.partial else "neutral")
             )
+            widgets["card"].setProperty("unavailable", not usable)
+            self._refresh_widget_style(widgets["card"])
             busy = widgets["progress"].isVisible()
             widgets["action"].setEnabled(
                 usable and state.download_available and not state.installed and not busy
@@ -1580,6 +1598,8 @@ class MainWindow(QMainWindow):
         self.page_header.set_text(t(title), t(subtitle))
         for button_index, button in enumerate(self._nav_buttons):
             button.setChecked(button_index == index)
+            if button_index != index and button.hasFocus():
+                button.clearFocus()
 
         if not animate or previous_index == index:
             return
@@ -1613,14 +1633,31 @@ class MainWindow(QMainWindow):
         widget.style().polish(widget)
         widget.update()
 
+    def _update_brand_lockup(self):
+        if not hasattr(self, "brand_text"):
+            return
+        from app.theme import theme_tokens
+
+        accent = theme_tokens(getattr(self, "_resolved_theme", "dark"))["colors"]["accent"]
+        self.brand_text.setText(
+            f'{BRAND_PRIMARY} <span style="color:{accent}">•</span> {BRAND_SECONDARY}'
+        )
+
     def _refresh_theme_icons(self):
         """Refresh logo and semantic icons after a palette transition."""
         if hasattr(self, "brand_logo"):
-            self.brand_logo.setPixmap(application_icon().pixmap(34, 34))
+            self.brand_logo.setPixmap(application_icon().pixmap(28, 28))
+        self._update_brand_lockup()
         for button in self.findChildren(ActionButton):
             button.refresh_icon()
         if hasattr(self, "_nav_buttons"):
             for button, icon_name in zip(self._nav_buttons, self._nav_icon_names):
+                button.setIcon(navigation_icon(icon_name))
+        if hasattr(self, "_settings_cat_buttons") and hasattr(self, "_settings_cat_icon_names"):
+            for button, icon_name in zip(self._settings_cat_buttons, self._settings_cat_icon_names):
+                button.setIcon(navigation_icon(icon_name))
+        if hasattr(self, "_tool_buttons") and hasattr(self, "_tool_icon_names"):
+            for button, icon_name in zip(self._tool_buttons, self._tool_icon_names):
                 button.setIcon(navigation_icon(icon_name))
         self._refresh_compress_result_colors()
 
@@ -1854,7 +1891,7 @@ class MainWindow(QMainWindow):
         self._engine_loading = False
         self._refresh_engine_combo_enabled(busy=False)
         self.status_label.setText(t("Motor yüklenemedi."))
-        self.engine_status_pill.setText("HATA")
+        self.engine_status_pill.setText(t("HATA"))
         self.engine_status_pill.set_tone("danger")
         self._reset_progress()
         self._set_engine_actions_enabled(False)
@@ -2200,10 +2237,13 @@ class MainWindow(QMainWindow):
         menu = QMenu()
         show_action = QAction(t("Voxora Studio'yu göster"), self)
         show_action.triggered.connect(self._restore_from_tray)
-        settings_action = QAction("Ayarlar", self)
+        settings_action = QAction(t("Ayarlar"), self)
         settings_action.triggered.connect(self._open_settings)
         quit_action = QAction(t("Çıkış"), self)
         quit_action.triggered.connect(self._quit_from_tray)
+        self._tray_show_action = show_action
+        self._tray_settings_action = settings_action
+        self._tray_quit_action = quit_action
         menu.addAction(show_action)
         menu.addAction(settings_action)
         menu.addSeparator()
@@ -2448,7 +2488,7 @@ class MainWindow(QMainWindow):
         from app import hardware
 
         profile = hardware.detect(force=True)
-        ffmpeg = "Var" if self._has_ffmpeg() else "Yok"
+        ffmpeg = t("Var") if self._has_ffmpeg() else t("Yok")
         engine = (
             f"{self.engine.display_name} • {type(self.engine.engine).__name__} " +
             f"({self.engine.device_name})"
@@ -2456,7 +2496,7 @@ class MainWindow(QMainWindow):
             else t("Hazırlanıyor")
         )
         lines = [
-            f"Motor: {engine}",
+            f"{t('Motor')}: {engine}",
             f"GPU: {profile.gpu_label}",
             t("CUDA: {durum}", durum=t("hazır") if profile.cuda else t("yok")),
         ]
@@ -2470,21 +2510,21 @@ class MainWindow(QMainWindow):
             lines.append(t("Boş disk: {gb} GB", gb=f"{profile.disk_free_gb:g}"))
         lines.append(f"ffmpeg: {ffmpeg}")
         lines.append("")
-        lines.append("Motorlar:")
+        lines.append(t("Motorlar:"))
         for spec in engine_registry.ordered():
             ok, reason = engine_registry.availability(
                 spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
             )
             if spec.bundled:
-                state = "kurulu (paketle gelir)"
+                state = t("kurulu (paketle gelir)")
             elif ok:
-                state = f"indirilebilir — {spec.size_label()}"
+                state = t("indirilebilir — {size}", size=spec.size_label())
             else:
                 state = t("kullanılamaz")
             lines.append(f"  • {spec.label}: {state}")
             if not ok and reason:
                 lines.append(f"    {reason}")
-        QMessageBox.information(self, "Sistem Bilgisi", "\n".join(lines))
+        QMessageBox.information(self, t("Sistem Bilgisi"), "\n".join(lines))
 
     def _has_ffmpeg(self) -> bool:
         from shutil import which
@@ -2669,7 +2709,7 @@ class MainWindow(QMainWindow):
             name = item.get("name") or os.path.basename(item.get("path", "ses"))
             duration = item.get("duration", "?")
             file_path = item.get("path", "")
-            exists = "" if os.path.exists(file_path) else " [dosya yok]"
+            exists = "" if os.path.exists(file_path) else f" [{t('dosya yok')}]"
             if q and not self._history_matches(item, q):
                 continue
             extra = []
@@ -2682,6 +2722,16 @@ class MainWindow(QMainWindow):
 
     def _on_history_selection_changed(self):
         item = self._selected_history_item()
+        has_selection = item is not None
+        for btn in (
+            self.btn_regenerate_history,
+            self.btn_restore_history,
+            self.btn_play_history,
+            self.btn_open_history,
+            self.btn_delete_history,
+        ):
+            btn.setEnabled(has_selection)
+        self.btn_bulk_delete_history.setEnabled(bool(self.history))
         if item is None:
             self._history_detail_name.setText(t("Kayıt seçilmedi"))
             self._history_detail_meta.setText("")
@@ -2692,12 +2742,12 @@ class MainWindow(QMainWindow):
         exists = os.path.exists(item.get("path", ""))
         rows = [
             (t("Süre"), item.get("duration", "?")),
-            ("Ayarlar", " • ".join(p for p in (
+            (t("Ayarlar"), " • ".join(p for p in (
                 item.get("preset"), item.get("language_id"),
                 f"{item['speed']:.2f}x" if item.get("speed") is not None else None,
             ) if p)),
-            ("Tarih", item.get("ts", "—")),
-            ("Dosya", item.get("path", "—") + ("" if exists else "  (dosya yok)")),
+            (t("Tarih"), item.get("ts", "—")),
+            (t("Dosya"), item.get("path", "—") + ("" if exists else f"  ({t('dosya yok')})")),
         ]
         self._history_detail_meta.setText(
             "<br>".join(f"<b>{k}:</b> {v}" for k, v in rows if v))
@@ -3091,6 +3141,17 @@ class MainWindow(QMainWindow):
     def on_update_install(self):
         if self._update_info is None or not self._updates_possible():
             return
+        from . import updater
+
+        if updater.is_portable_install():
+            page_url = getattr(self._update_info, "page_url", "") or ""
+            detail = t(
+                "Taşınabilir sürümde otomatik kurulum yapılmaz. Yeni sürümü GitHub Releases sayfasından -portable.zip olarak indirin."
+            )
+            if page_url:
+                detail = f"{detail}\n\n{page_url}"
+            QMessageBox.information(self, t("Taşınabilir sürüm"), detail)
+            return
         if self._update_worker is not None and self._update_worker.isRunning():
             return
         self._update_worker = UpdateWorker(__version__, mode="install",
@@ -3420,7 +3481,7 @@ class MainWindow(QMainWindow):
         self._reset_progress()
         self._set_busy(False, msg)
         if self._synth_dialog:
-            self._synth_dialog.finish_error(msg)
+            self._synth_dialog.finish_error(msg, cancelled=True)
         # Kuyruk: iptal edildi, kalan entry'ler korunur
         if self._queue_running:
             self._queue_running = False
@@ -3434,7 +3495,7 @@ class MainWindow(QMainWindow):
         self._reset_progress()
         self._set_busy(False, t("Sentez başarısız."))
         if self._synth_dialog:
-            self._synth_dialog.finish_error(msg)
+            self._synth_dialog.finish_error(msg, cancelled=False)
         self._show_error(t("Sentez hatası"), msg)
 
         # Queue: unlock after failure (remaining texts are kept).

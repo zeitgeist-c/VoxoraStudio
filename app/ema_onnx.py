@@ -72,7 +72,8 @@ _LETTER = re.compile(r"[^\W\d_]")
 
 def chunk_text(text: str, speed: float = 1.0) -> list[tuple[str, float]]:
     """[(parça, sonrasındaki sessizlik saniyesi)] — her parça noktalama ile biter."""
-    limit = int(min(MAX_LETTERS, LETTERS_PER_SECOND * MAX_SECONDS * speed))
+    speed = max(0.25, float(speed or 1.0))
+    limit = max(1, int(min(MAX_LETTERS, LETTERS_PER_SECOND * MAX_SECONDS * speed)))
     pieces: list[tuple[str, float]] = []
     rest = text.strip()
     while rest:
@@ -168,6 +169,7 @@ def _blocks(text: str, size: int = 8 * 1024):
 
 # --- kare planlama (upstream export/verify.py plan() portu) ------------------
 def _plan(ids, cw, wstart, dur, speed: float = 1.0):
+    speed = max(0.25, float(speed or 1.0))
     dur = np.asarray(dur, dtype=np.float32) / speed
     length = len(ids)
     n_words = int(cw[-1]) + 1
@@ -318,6 +320,7 @@ class EmaOnnxEngine:
         Dil, ifade ve klonlama parametreleri yok sayılır: EMA tek dil, tek ses.
         """
         self.load()
+        speed = max(0.25, float(speed or 1.0))
         pieces = chunk_text(self._frontend(text), speed)
         if not pieces:
             raise ValueError("Okunacak metin yok.")

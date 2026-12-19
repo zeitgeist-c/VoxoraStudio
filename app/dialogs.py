@@ -378,9 +378,12 @@ class SynthesisDialog(QDialog):
         self.close_button.setEnabled(True)
         QTimer.singleShot(1100, self.accept)
 
-    def finish_error(self, message: str):
+    def finish_error(self, message: str, cancelled: bool = False):
         self._timer.stop()
-        was_cancelled = "durdur" in message.lower()
+        lower = message.lower()
+        was_cancelled = cancelled or any(
+            token in lower for token in ("durdur", "stopped", "cancel")
+        )
         self.title_label.setText(
             t("Üretim durduruldu") if was_cancelled else t("Üretim başarısız"))
         self.state_pill.setText(t("Durduruldu") if was_cancelled else t("Hata"))

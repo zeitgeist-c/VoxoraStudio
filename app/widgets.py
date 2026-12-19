@@ -172,12 +172,7 @@ class ActionButton(QPushButton):
         self._text_before_busy = text
         self._glow_strength = 0.0
 
-        self._glow = QGraphicsDropShadowEffect(self)
-        self._glow.setOffset(0, 2)
-        self._glow.setBlurRadius(1)
-        self._glow.setColor(QColor(0, 0, 0, 0))
-        self._glow.setEnabled(False)
-        self.setGraphicsEffect(self._glow)
+        self._glow: QGraphicsDropShadowEffect | None = None
 
         self._glow_animation = QPropertyAnimation(self, b"glowStrength", self)
         self._glow_animation.setDuration(150)
@@ -186,6 +181,17 @@ class ActionButton(QPushButton):
         self.set_variant(variant)
         self.set_size(size)
         self.set_icon_name(icon_name)
+
+    def _ensure_glow(self) -> QGraphicsDropShadowEffect:
+        if self._glow is None:
+            effect = QGraphicsDropShadowEffect(self)
+            effect.setOffset(0, 2)
+            effect.setBlurRadius(1)
+            effect.setColor(QColor(0, 0, 0, 0))
+            effect.setEnabled(False)
+            self.setGraphicsEffect(effect)
+            self._glow = effect
+        return self._glow
 
     def variant(self) -> str:
         return self._variant
@@ -291,11 +297,18 @@ class ActionButton(QPushButton):
         if not self.isEnabled() or self._variant != "primary":
             strength = 0.0
         self._glow_strength = strength
-        self._glow.setEnabled(strength > 0.01)
-        self._glow.setBlurRadius(4.0 + 12.0 * strength)
+        if strength <= 0.01:
+            if self._glow is not None:
+                self._glow.setEnabled(False)
+                self.setGraphicsEffect(None)
+                self._glow = None
+            return
+        glow = self._ensure_glow()
+        glow.setEnabled(True)
+        glow.setBlurRadius(4.0 + 12.0 * strength)
         base = self._glow_base_color()
         base.setAlpha(round(78 * strength))
-        self._glow.setColor(base)
+        glow.setColor(base)
 
     def _animate_glow(self, target: float, *, immediate: bool = False) -> None:
         if not self.isEnabled() or self._variant != "primary":

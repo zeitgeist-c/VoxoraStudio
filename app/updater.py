@@ -23,6 +23,7 @@ from i18n import t
 
 import ctypes
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -93,6 +94,13 @@ class UpdateInfo:
     delta_base: str = ""
 
 
+def is_portable_install() -> bool:
+    """Return True when the running app is in self-contained portable mode."""
+    from .paths import is_portable
+
+    return is_portable()
+
+
 def updates_possible() -> bool:
     """Güncelleme akışı kaynak kopyada değil, kurulu (donmuş) uygulamada anlamlı."""
     return bool(getattr(sys, "frozen", False))
@@ -100,14 +108,14 @@ def updates_possible() -> bool:
 
 def package_root() -> Path:
     """Çalışan paketin kökü (kuruluysa Program Files altındaki klasör)."""
-    from .paths import package_root as _root
+    from .paths import executable_dir as _root
 
     return _root()
 
 
 def install_root() -> Path:
     """Kurulumun yazdığı program klasörü."""
-    from .paths import package_root as _root
+    from .paths import executable_dir as _root
 
     return _root()
 
@@ -256,7 +264,7 @@ def fetch_latest(current_version: str = "") -> UpdateInfo:
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, json.JSONDecodeError) as exc:
         raise UpdateError(t("Güncelleme sunucusuna ulaşılamadı.")) from exc
     return parse_release(payload, current_version=current_version)
 
@@ -326,7 +334,7 @@ def download(info: UpdateInfo, dest: Path, progress=None, cancel=None,
                             raise Cancelled()
                 except Cancelled:
                     pass
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         discard(dest)
         raise UpdateError(t("Güncelleme indirmesi yarıda kesildi.")) from exc
     if cancel is not None and cancel.is_set():
@@ -472,6 +480,10 @@ def spawn_installer(installer: Path, restart: bool = True) -> int:
     Program Files'a yazan kurulum yükseltme ister; bu yüzden ShellExecute
     ``runas`` kullanılır ve her güncellemede Windows bir kez onay sorar.
     """
+    if is_portable_install():
+        raise UpdateError(
+            t("Taşınabilir sürümde otomatik kurulum yapılmaz. Yeni sürümü GitHub Releases sayfasından -portable.zip olarak indirin.")
+        )
     if not installer.is_file():
         raise UpdateError(t("Kurulum dosyası bulunamadı: {installer}", installer=installer))
     flags = SILENT_FLAGS
@@ -494,9 +506,9 @@ def spawn_relaunch_watchdog(setup_pid: int) -> Path | None:
     kendini siler. ``DETACHED_PROCESS`` ile kurulumun job object'inden ayrılır;
     ``CREATE_NO_WINDOW`` ile birlikte verilemez (WinError 87).
     """
-    from .paths import package_root
+    from .paths import executable_dir
 
-    exe = package_root() / "VoxoraStudio.exe"
+    exe = executable_dir() / "VoxoraStudio.exe"
     if not exe.is_file():
         log.warning("Bekçi kurulamadı: EXE yok (%s)", exe)
         return None
@@ -530,7 +542,7 @@ def cleanup_updates_dir() -> str:
         return ""
     removed: list[str] = []
     for entry in folder.iterdir():
-        if not entry.is_file() or not INSTALLER_RE.match(entry.name):
+        if not entry.is_file() or not (INSTALLER_RE.match(entry.name) or DELTA_RE.match(entry.name)):
             continue
         try:
             entry.unlink()
@@ -551,7 +563,7 @@ def run_cleanup_async(on_done=None) -> bool:
         if not folder.is_dir():
             return False
         pending = [p for p in folder.iterdir()
-                   if p.is_file() and INSTALLER_RE.match(p.name)]
+                   if p.is_file() and (INSTALLER_RE.match(p.name) or DELTA_RE.match(p.name))]
     except OSError:
         return False
     if not pending:
@@ -608,6 +620,10 @@ def apply_delta(archive: Path, current_version: str,
     """
     from . import delta as delta_mod
 
+    if is_portable_install():
+        raise UpdateError(
+            t("Taşınabilir sürümde otomatik kurulum yapılmaz. Yeni sürümü GitHub Releases sayfasından -portable.zip olarak indirin.")
+        )
     manifest = delta_mod.read_manifest(archive)
     if not delta_mod.can_apply(manifest, current_version):
         raise UpdateError(
@@ -763,9 +779,9 @@ def write_delta_worker(payload: dict, marker: Path, result_file: Path,
     bat = root / f"voxora-delta-{app_pid}.bat"
     try:
         ps1.write_text(delta_worker_ps1(payload, marker, result_file, exe,
-                                        app_pid), encoding="utf-8")
-        bat.write_text(delta_worker_bat(ps1), encoding="ascii")
-    except OSError:
+                                        app_pid), encoding="utf-8-sig")
+        bat.write_text(delta_worker_bat(ps1), encoding="utf-8")
+    except (OSError, UnicodeEncodeError):
         log.exception("Delta işçi betikleri yazılamadı")
         return None
     return bat
@@ -773,11 +789,13 @@ def write_delta_worker(payload: dict, marker: Path, result_file: Path,
 
 def delta_worker_bat(ps1: Path) -> str:
     """İşçiyi yönetici olarak başlatan küçük betik (tek UAC onayı)."""
+    safe_ps1 = _ps_escape(str(ps1))
     return (
         "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
         "powershell -NoProfile -WindowStyle Hidden -Command "
         "\"Start-Process -FilePath 'powershell' -ArgumentList '-NoProfile',"
-        f"'-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{ps1}' "
+        f"'-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{safe_ps1}' "
         "-Verb RunAs -Wait\"\r\n"
         'del "%~f0"\r\n')
 
@@ -919,7 +937,7 @@ def apply_pending_payload(staged: Path, target: Path, files: list,
     ps1 = temp / f"voxora-apply-{os.getpid()}.ps1"
     ps1.write_text(delta_worker_ps1(payload, Path(str(result_file) + ".marker"),
                                     result_file, exe or Path(""), wait_pid),
-                   encoding="utf-8")
+                   encoding="utf-8-sig")
     try:
         if _already_elevated():
             # The caller is already admin: run directly without triggering UAC.

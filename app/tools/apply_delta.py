@@ -34,10 +34,11 @@ def _apply(staged: Path, target: Path, manifest_path: Path) -> list[str]:
         source = staged / relative
         destination = (target / relative).resolve()
         # Security: never write outside the target folder.
-        if target.resolve() not in destination.parents and destination != target.resolve():
-            raise SystemExit(f"hedef dışı yol: {name}")
+        target_resolved = target.resolve()
+        if target_resolved not in destination.parents and destination != target_resolved:
+            raise ValueError(f"hedef dışı yol: {name}")
         if not source.is_file():
-            raise SystemExit(f"kaynak eksik: {name}")
+            raise ValueError(f"kaynak eksik: {name}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         # A running EXE cannot delete itself (WinError 5); on the same volume re-
         # renaming is allowed. Rename the old copy to `.old`, then delete the leftover.
@@ -61,9 +62,19 @@ def _apply(staged: Path, target: Path, manifest_path: Path) -> list[str]:
             except OSError:
                 pass
         written.append(name)
+    target_resolved = target.resolve()
     for name in payload.get("removed") or []:
-        relative = Path(*str(name).replace("\\", "/").split("/"))
-        candidate = target / relative
+        raw = str(name or "")
+        norm = raw.replace("\\", "/")
+        if not norm or norm.startswith("/") or (len(norm) >= 2 and norm[1] == ":"):
+            raise ValueError(f"hedef dışı silme yolu: {name}")
+        parts = norm.split("/")
+        if ".." in parts:
+            raise ValueError(f"hedef dışı silme yolu: {name}")
+        relative = Path(*parts)
+        candidate = (target / relative).resolve()
+        if target_resolved not in candidate.parents:
+            raise ValueError(f"hedef dışı silme yolu: {name}")
         try:
             candidate.unlink(missing_ok=True)
         except OSError:

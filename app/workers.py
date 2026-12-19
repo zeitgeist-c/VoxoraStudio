@@ -57,11 +57,15 @@ class TqdmProgressBridge:
         if not text:
             return 0
         if self.passthrough:
-            self.passthrough.write(text)
-            self.passthrough.flush()
+            try:
+                self.passthrough.write(text)
+                self.passthrough.flush()
+            except OSError:
+                pass
         self._buffer = (self._buffer + text)[-1200:]
-        match = self._PROGRESS_RE.search(self._buffer.replace("\r", "\n"))
-        if match:
+        matches = list(self._PROGRESS_RE.finditer(self._buffer.replace("\r", "\n")))
+        if matches:
+            match = matches[-1]
             percent = int(match.group(1))
             current = int(match.group(2))
             total = int(match.group(3))
@@ -84,7 +88,10 @@ class TqdmProgressBridge:
 
     def flush(self) -> None:
         if self.passthrough:
-            self.passthrough.flush()
+            try:
+                self.passthrough.flush()
+            except OSError:
+                pass
 
     def isatty(self) -> bool:
         return bool(self.passthrough and self.passthrough.isatty())
@@ -356,6 +363,10 @@ class UpdateWorker(QThread):
         try:
             info = updater.check_for_update(self._current)
         except updater.UpdateError as exc:
+            self.failed.emit(str(exc))
+            return
+        except Exception as exc:
+            log.exception("Güncelleme denetimi başarısız")
             self.failed.emit(str(exc))
             return
         self.checked.emit(info)

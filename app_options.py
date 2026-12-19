@@ -80,12 +80,16 @@ def startup_command(exe_path: str = "", args: str = "",
 
     # Kaynak kod modu: yorumlayıcı + giriş noktası
     exe = exe_path or sys.executable
-    main_py = entry_point or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "main.py")
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    if entry_point:
+        main_py = entry_point
+    else:
+        candidates = (os.path.join(base_dir, "main.py"), os.path.join(base_dir, "app.py"))
+        main_py = next((c for c in candidates if os.path.exists(c)), candidates[0])
     if os.path.exists(main_py):
         command = f'"{exe}" "{main_py}"'
     else:
-        command = f'"{exe}"'
+        return ""
     if args:
         command += f" {args}"
     return command
@@ -189,7 +193,8 @@ class AutostartController:
             ok = self._write_registry(command)
         else:
             ok = self._delete_registry()
-        self._set(SETTING_AUTOSTART, enabled)
+        if ok:
+            self._set(SETTING_AUTOSTART, enabled)
         verified = self.is_enabled() == enabled
         if not verified:
             log.warning("Baslangic tercihi dogrulanamadi (istenen=%s)", enabled)

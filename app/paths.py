@@ -25,7 +25,9 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "PORTABLE_MARKER",
     "USER_DATA_DIRNAME",
+    "is_portable",
     "package_root",
     "executable_dir",
     "user_data_root",
@@ -43,6 +45,9 @@ __all__ = [
 
 #: data folder name under ``%LOCALAPPDATA%``.
 USER_DATA_DIRNAME = "VoxoraStudio"
+
+#: presence of this marker beside the EXE enables self-contained portable mode.
+PORTABLE_MARKER = "portable.flag"
 
 #: relative path where the old portable install kept its state.
 _LEGACY_STATE_REL = Path("_internal") / "state"
@@ -86,12 +91,31 @@ def executable_dir() -> Path:
     return package_root()
 
 
+def is_portable() -> bool:
+    """Return True when running in self-contained portable mode.
+
+    Triggered either by ``VOXORA_PORTABLE=1`` (or ``true``/``yes``) or by
+    placing ``portable.flag`` beside the frozen executable. In portable mode
+    all writable user data (settings, history, logs, outputs, models, engines,
+    updates) lives under ``<exe_dir>/data`` and never touches ``%LOCALAPPDATA%``.
+    """
+    env_flag = os.environ.get("VOXORA_PORTABLE", "").strip().lower()
+    if env_flag in {"1", "true", "yes"}:
+        return True
+    if _is_frozen():
+        return (executable_dir() / PORTABLE_MARKER).is_file()
+    return False
+
+
 def user_data_root() -> Path:
     """Kullanıcı verisinin kökü.
 
-    Donmuş pakette ``%LOCALAPPDATA%\\VoxoraStudio``; kaynak kopyada depo kökü.
+    Taşınabilir kipte ``<exe_dir>\\data``; donmuş kurulumda
+    ``%LOCALAPPDATA%\\VoxoraStudio``; kaynak kopyada depo kökü.
     ``LOCALAPPDATA`` tanımsızsa (nadir) ``~/.voxorastudio``a düşer.
     """
+    if is_portable():
+        return executable_dir() / "data"
     if not _is_frozen():
         return package_root()
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
@@ -217,7 +241,7 @@ def migrate_legacy_state() -> str:
     yeni veri köküne çevrilir; işaret ettikleri dosyalar varsa kopyalanır.
     Dönen değer kullanıcıya gösterilecek kısa metindir ("" = iş yok).
     """
-    if not _is_frozen():
+    if not _is_frozen() or is_portable():
         return ""
     marker = state_dir() / "migrated.json"
     settings_file = state_dir() / "settings.json"
@@ -277,13 +301,12 @@ def _relocate_settings(settings_file: Path, source_root: Path) -> None:
             continue
         target = root / relative
         try:
-            if target.exists():
-                pass
-            elif Path(str(raw)).is_dir():
+            if Path(str(raw)).is_dir():
                 shutil.copytree(str(raw), target, dirs_exist_ok=True)
             elif Path(str(raw)).is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(raw), target)
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(str(raw), target)
         except OSError:
             log.exception("Eski ayar yolu taşınamadı: %s", raw)
             continue

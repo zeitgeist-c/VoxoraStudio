@@ -26,7 +26,9 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from . import engines as engine_registry
@@ -101,7 +103,7 @@ class FirstRunDialog(QDialog):
         root.setContentsMargins(28, 24, 28, 24)
         root.setSpacing(16)
 
-        step = QLabel("ADIM 1 / 1")
+        step = QLabel(t("ADIM 1 / 1"))
         step.setObjectName("dialogStep")
         root.addWidget(step)
 
@@ -120,9 +122,18 @@ class FirstRunDialog(QDialog):
         lead.setTextFormat(Qt.TextFormat.RichText)
         root.addWidget(lead)
 
-        card = SectionCard(parent=self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_body = QWidget()
+        scroll_layout = QVBoxLayout(scroll_body)
+        scroll_layout.setContentsMargins(0, 0, 0, 0)
+        scroll_layout.setSpacing(12)
+
+        card = SectionCard(parent=scroll_body)
         group = QButtonGroup(self)
         group.setExclusive(True)
+        first_usable_radio = None
         first_usable = None
 
         for spec in engine_registry.ordered():
@@ -136,6 +147,7 @@ class FirstRunDialog(QDialog):
             row_layout.setSpacing(10)
 
             radio = QRadioButton()
+            radio.setAccessibleName(spec.label)
             group.addButton(radio)
             radio.setProperty("engineKey", spec.key)
             row_layout.addWidget(radio, alignment=Qt.AlignmentFlag.AlignTop)
@@ -149,7 +161,7 @@ class FirstRunDialog(QDialog):
             detail.setObjectName("modelMeta")
             text_col.addWidget(detail)
             cost = QLabel(
-                "Programla birlikte gelir — indirme yok"
+                t("Programla birlikte gelir — indirme yok")
                 if spec.bundled
                 else t("{size} — bağlantınıza göre birkaç dakika", size=spec.size_label())
             )
@@ -163,27 +175,38 @@ class FirstRunDialog(QDialog):
             row_layout.addLayout(text_col, stretch=1)
 
             radio.setEnabled(usable)
+            if usable:
+                row.setCursor(Qt.CursorShape.PointingHandCursor)
+                row.mousePressEvent = lambda event, r=radio: (
+                    r.setChecked(True) if event.button() == Qt.MouseButton.LeftButton else None
+                )
             if usable and first_usable is None:
                 first_usable = spec.key
+                first_usable_radio = radio
             card.content_layout.addWidget(row)
 
             if spec.bundled:
                 radio.setChecked(True)
                 self._choice = spec.key
-        root.addWidget(card)
+        scroll_layout.addWidget(card)
 
         if first_usable and not self._choice:
             self._choice = first_usable
+            if first_usable_radio is not None:
+                first_usable_radio.setChecked(True)
 
-        folder_card = SectionCard(t("Model klasörü"), t("İndirilen ağırlıklar burada tutulur."), parent=self)
+        folder_card = SectionCard(t("Model klasörü"), t("İndirilen ağırlıklar burada tutulur."), parent=scroll_body)
         from app import paths as app_paths
 
         folder = QLabel(str(app_paths.models_dir()))
         folder.setObjectName("modelPath")
+        folder.setWordWrap(True)
         folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         folder_card.content_layout.addWidget(folder)
-        root.addWidget(folder_card)
-        root.addStretch(1)
+        scroll_layout.addWidget(folder_card)
+        scroll_layout.addStretch(1)
+        scroll.setWidget(scroll_body)
+        root.addWidget(scroll, stretch=1)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -220,8 +243,10 @@ class FirstRunDialog(QDialog):
         state = model_manager.state_for(self._choice)
         if state.installed:
             self.btn_start.setText(t("Başla"))
+            self.btn_start.set_icon_name("play")
         else:
             self.btn_start.setText(t("İndir ve başla"))
+            self.btn_start.set_icon_name("download")
         self.btn_start.setEnabled(True)
 
     def _on_start(self) -> None:

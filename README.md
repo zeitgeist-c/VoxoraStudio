@@ -42,6 +42,7 @@ VoxoraStudio is a PyQt6 text-to-speech studio that runs entirely on your compute
 | **Production archive** | auto-saved, replay, restore the source text, reveal in folder, delete to Recycle Bin |
 | **Batch queue** | paste many lines or load a text file, generate them all |
 | **Installed build** | Windows installer, self-update, settings and models preserved across updates |
+| **Portable build** | Self-contained `VoxoraStudio-<version>-portable.zip` (`portable.flag` keeps all data in `.\data\`) |
 
 ---
 
@@ -149,6 +150,10 @@ Run `VoxoraStudio-<version>.exe` (~180 MB).
 
 The installer creates desktop and Start Menu shortcuts. Uninstalling keeps your settings, outputs and downloaded models.
 
+### Portable edition
+
+Extract `VoxoraStudio-<version>-portable.zip` to any writable folder and run `VoxoraStudio.exe`. The included `portable.flag` file activates portable mode so all settings, history, logs, outputs, downloaded models, and engine packs stay inside `.\data\` next to the executable — nothing is written to `%LOCALAPPDATA%\VoxoraStudio`. To update a portable copy, extract the new portable ZIP and copy your `data\` folder over.
+
 ## Engines
 
 | Engine | Languages | Voice cloning | Voice design | Hardware |
@@ -168,6 +173,8 @@ None of them is downloaded without you pressing `Download`. Every card states si
 | Engines | `%LOCALAPPDATA%\VoxoraStudio\engines` |
 | Models | `%LOCALAPPDATA%\VoxoraStudio\models` |
 | Updates | `%LOCALAPPDATA%\VoxoraStudio\updates` |
+
+In **portable mode** (`portable.flag` next to `VoxoraStudio.exe`, or `VOXORA_PORTABLE=1`), all user data folders above live under `<portable-folder>\data\`.
 
 The split exists because the installer replaces the program folder wholesale. User data outside it survives every update.
 

@@ -340,6 +340,11 @@ def _stylesheet(theme: str) -> str:
     combo_arrow = asset_path(f"spin-down{suffix}.svg").replace("\\", "/")
     spin_up_arrow = asset_path(f"spin-up{suffix}.svg").replace("\\", "/")
     spin_down_arrow = asset_path(f"spin-down{suffix}.svg").replace("\\", "/")
+    combo_arrow_disabled = asset_path(f"spin-down{suffix}-disabled.svg").replace("\\", "/")
+    spin_up_arrow_disabled = asset_path(f"spin-up{suffix}-disabled.svg").replace("\\", "/")
+    spin_down_arrow_disabled = asset_path(f"spin-down{suffix}-disabled.svg").replace("\\", "/")
+    primary_focus_color = "#FFFFFF" if t["name"] == "dark" else "#2E1E8F"
+    slider_handle_bg = c["text"] if t["name"] == "dark" else c["surface"]
 
     return f"""
     * {{
@@ -407,6 +412,9 @@ def _stylesheet(theme: str) -> str:
     QFrame#formatTile[selected="true"]:hover, #formatTile[selected="true"]:hover {{
         border-color: {c['accent']};
     }}
+    QFrame#formatTile:focus, #formatTile:focus {{
+        border: 1.5px solid {c['focus']};
+    }}
     QLabel#formatTileDot {{
         background: transparent;
         border: 1.5px solid {c['text_muted']};
@@ -419,7 +427,7 @@ def _stylesheet(theme: str) -> str:
     QLabel#formatTileTitle {{
         color: {c['text']};
         font-size: {ty['body']}pt;
-        font-weight: 650;
+        font-weight: 600;
     }}
     QLabel#formatTileDesc {{
         color: {c['text_muted']};
@@ -447,7 +455,7 @@ def _stylesheet(theme: str) -> str:
         color: {c['text']};
         border-color: {c['accent_border']};
         border-left: 3px solid {c['accent']};
-        font-weight: 650;
+        font-weight: 600;
     }}
     QPushButton[nav="true"][collapsed="true"] {{
         padding: 0;
@@ -474,14 +482,18 @@ def _stylesheet(theme: str) -> str:
         background: {c['sidebar_hover']};
         color: {c['text']};
     }}
+    QPushButton[topnav="true"]:pressed {{
+        padding: 6px 13px;
+        background: {c['surface_hover']};
+    }}
     QPushButton[topnav="true"]:focus {{
-        border: 1px solid {c['border_strong']};
+        border: 1px dashed {c['focus']};
     }}
     QPushButton[topnav="true"]:checked {{
         background: {c['sidebar_active']};
         color: {c['text']};
         border: 1px solid {c['accent_border']};
-        font-weight: 650;
+        font-weight: 600;
     }}
     QPushButton[topnav="true"]:checked:hover {{
         border-color: {c['accent']};
@@ -507,15 +519,19 @@ def _stylesheet(theme: str) -> str:
         background: {c['surface_raised']};
         color: {c['text']};
     }}
+    QPushButton[subnav="true"]:pressed {{
+        padding: 7px 10px;
+        background: {c['surface_hover']};
+    }}
     QPushButton[subnav="true"]:focus {{
-        border-color: {c['border_strong']};
+        border: 1px dashed {c['focus']};
     }}
     QPushButton[subnav="true"]:checked {{
         background: {c['accent_soft']};
         color: {c['text']};
         border-color: {c['accent_border']};
         border-left: 3px solid {c['accent']};
-        font-weight: 650;
+        font-weight: 600;
     }}
 
     /* Typography and reusable surfaces */
@@ -531,9 +547,50 @@ def _stylesheet(theme: str) -> str:
     QLabel#cardTitle {{
         color: {c['text']};
         font-size: {ty['card_title']}pt;
-        font-weight: 650;
+        font-weight: 600;
     }}
     QLabel#cardSubtitle {{ font-size: {ty['caption']}pt; }}
+    QLabel#dialogStep {{
+        color: {c['accent']};
+        font-size: {ty['badge']}pt;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+    }}
+    QLabel#modelMeta {{
+        color: {c['text_secondary']};
+        font-size: {ty['caption']}pt;
+    }}
+    QLabel#modelNote {{
+        color: {c['text_muted']};
+        font-size: {ty['caption']}pt;
+    }}
+    QLabel#modelWarning {{
+        color: {c['warning']};
+        background: {c['warning_soft']};
+        border: 1px solid {c['warning_border']};
+        border-radius: {r['small']}px;
+        padding: 5px 9px;
+        font-size: {ty['caption']}pt;
+    }}
+    QLabel#modelPath {{
+        color: {c['text_muted']};
+        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-size: {ty['caption']}pt;
+        background: {c['surface_alt']};
+        border: 1px solid {c['divider']};
+        border-radius: {r['small']}px;
+        padding: 5px 9px;
+    }}
+    QFrame#engineOption {{
+        background: {c['surface_alt']};
+        border: 1px solid {c['border']};
+        border-radius: {r['medium']}px;
+        padding: 6px 8px;
+    }}
+    QFrame#engineOption:hover {{
+        background: {c['surface_raised']};
+        border-color: {c['border_strong']};
+    }}
     QLabel#dialogTitle {{
         color: {c['text']};
         font-size: {ty['dialog_title']}pt;
@@ -564,7 +621,7 @@ def _stylesheet(theme: str) -> str:
     QGroupBox {{
         margin-top: 12px;
         padding: 16px 14px 14px 14px;
-        font-weight: 650;
+        font-weight: 600;
     }}
     QGroupBox::title {{
         subcontrol-origin: margin;
@@ -588,7 +645,7 @@ def _stylesheet(theme: str) -> str:
         border-radius: 11px;
         padding: 2px 9px;
         font-size: {ty['badge']}pt;
-        font-weight: 650;
+        font-weight: 600;
     }}
     QLabel#statusPill[tone="info"] {{
         color: {c['info']};
@@ -655,7 +712,7 @@ def _stylesheet(theme: str) -> str:
         color: {c['accent_text']};
         background: {c['accent']};
         border: 1px solid {c['accent_hover']};
-        font-weight: 650;
+        font-weight: 600;
     }}
     QPushButton#actionButton[variant="primary"]:hover,
     QPushButton[buttonRole="primary"]:hover, QPushButton[primary="true"]:hover {{
@@ -669,7 +726,7 @@ def _stylesheet(theme: str) -> str:
     }}
     QPushButton#actionButton[variant="primary"]:focus,
     QPushButton[buttonRole="primary"]:focus, QPushButton[primary="true"]:focus {{
-        border: 1.5px solid {c['accent_text']};
+        border: 2px solid {primary_focus_color};
     }}
 
     QPushButton#actionButton[variant="secondary"], QPushButton[buttonRole="secondary"] {{
@@ -712,6 +769,10 @@ def _stylesheet(theme: str) -> str:
     QPushButton#actionButton[variant="icon"]:hover, QPushButton[buttonRole="icon"]:hover {{
         background: {c['surface_raised']};
         border-color: {c['border']};
+    }}
+    QPushButton#actionButton[variant="icon"]:pressed, QPushButton[buttonRole="icon"]:pressed {{
+        padding: 0;
+        background: {c['surface_hover']};
     }}
 
     QPushButton#actionButton[variant="destructive"], QPushButton[buttonRole="destructive"],
@@ -777,6 +838,7 @@ def _stylesheet(theme: str) -> str:
     }}
     QTextEdit, QPlainTextEdit {{
         padding: 10px 12px;
+        font-size: 10.5pt;
     }}
     QTextEdit:hover, QPlainTextEdit:hover, QLineEdit:hover, QListWidget:hover,
     QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {c['border_strong']}; }}
@@ -816,6 +878,7 @@ def _stylesheet(theme: str) -> str:
         width: 26px;
     }}
     QComboBox::down-arrow {{ image: url("{combo_arrow}"); width: 9px; height: 6px; }}
+    QComboBox::down-arrow:disabled {{ image: url("{combo_arrow_disabled}"); width: 9px; height: 6px; }}
     QComboBox QAbstractItemView {{
         color: {c['text']};
         background: {c['surface_raised']};
@@ -833,8 +896,18 @@ def _stylesheet(theme: str) -> str:
         width: 9px;
         height: 6px;
     }}
+    QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
+        image: url("{spin_up_arrow_disabled}");
+        width: 9px;
+        height: 6px;
+    }}
     QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
         image: url("{spin_down_arrow}");
+        width: 9px;
+        height: 6px;
+    }}
+    QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
+        image: url("{spin_down_arrow_disabled}");
         width: 9px;
         height: 6px;
     }}
@@ -861,6 +934,7 @@ def _stylesheet(theme: str) -> str:
 
     QCheckBox, QRadioButton {{ color: {c['text_secondary']}; spacing: 8px; }}
     QCheckBox:hover, QRadioButton:hover {{ color: {c['text']}; }}
+    QCheckBox:focus, QRadioButton:focus {{ color: {c['text']}; outline: 1px solid {c['focus']}; }}
     QCheckBox:disabled, QRadioButton:disabled {{ color: {c['text_disabled']}; }}
 
     QSlider::groove:horizontal {{ height: 4px; background: {c['surface_raised']}; border-radius: 2px; }}
@@ -868,7 +942,7 @@ def _stylesheet(theme: str) -> str:
     QSlider::handle:horizontal {{
         width: 14px;
         margin: -5px 0;
-        background: {c['text']};
+        background: {slider_handle_bg};
         border: 2px solid {c['accent']};
         border-radius: 7px;
     }}
@@ -932,7 +1006,10 @@ def _stylesheet(theme: str) -> str:
         border-radius: {r['large']}px;
     }}
     QFrame#dialogActions, QWidget#dialogActions {{ background: transparent; border: none; }}
-    QMessageBox QLabel {{ color: {c['text']}; min-width: 260px; }}
+    QMessageBox QLabel#qt_msgbox_label, QMessageBox QLabel#qt_msgbox_informativelabel {{
+        color: {c['text']};
+        min-width: 260px;
+    }}
     QFrame#statusBar {{
         background: {c['surface']};
         border: none;

@@ -34,7 +34,7 @@ def load_json(path: Path, default: Any) -> Any:
 
 
 def save_json(path: Path, data: Any) -> None:
-    _ensure_state_dir()
+    path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     backup = path.with_suffix(path.suffix + ".bak")
     if path.exists():
