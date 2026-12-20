@@ -1133,11 +1133,16 @@ def _stylesheet(theme: str) -> str:
         font-size: {ty['caption']}pt;
     }}
     QLabel#subNavGroup {{
-        color: {c['text_muted']};
+        color: {c['accent_hover'] if t['name'] == 'dark' else c['accent']};
+        background: {c['accent_soft']};
+        border-left: 3px solid {c['accent']};
+        border-radius: {r['small']}px;
         font-size: 7.5pt;
         font-weight: 700;
-        letter-spacing: 0.7px;
-        padding: 8px 10px 2px 10px;
+        letter-spacing: 0.9px;
+        padding: 5px 10px;
+        margin-top: 8px;
+        margin-bottom: 2px;
     }}
     QListWidget::item {{
         padding: 6px 8px;

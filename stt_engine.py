@@ -185,24 +185,52 @@ class STTEngine:
                 f"Modeller ▸ Sesten Yazıya (STT) bölümünden indirebilirsiniz."
             )
 
-        if self.engine_spec.runtime == "qwen_asr":
-            from app import hardware
+        if self.engine_spec.runtime == "onnx":
+            from app import balbal_onnx
 
-            if not hardware.detect().cuda:
-                raise RuntimeError(
-                    "Qwen3-ASR 1.7B yalnız NVIDIA CUDA'lı bilgisayarlarda çalışır."
-                )
-            raise RuntimeError(
-                "Qwen3-ASR 1.7B çalışma zamanı (qwen-asr) henüz kurulu değil."
+            engine = balbal_onnx.BalbalOnnxEngine(
+                weights, status_callback=self._status
+            ).load()
+            text, raw_segments, duration_sec = engine.transcribe(
+                source, timestamps=use_timestamps
+            )
+            segments = [
+                TranscriptSegment(start=float(s), end=float(e), text=txt)
+                for s, e, txt in raw_segments
+            ]
+            return TranscriptResult(
+                text=text,
+                segments=segments,
+                language=language or ("tr" if "tr" in self.engine_spec.languages else "auto"),
+                engine_key=self.engine_name,
+                duration_sec=duration_sec,
             )
 
-        if self.engine_spec.runtime == "sherpa_onnx":
-            raise RuntimeError(
-                f"{self.engine_spec.label} çalışma zamanı (sherpa-onnx) henüz kurulu değil."
+        if self.engine_spec.runtime in ("sherpa_onnx", "qwen_asr"):
+            from app import sherpa_stt
+
+            engine = sherpa_stt.SherpaSttEngine(
+                self.engine_name,
+                weights,
+                status_callback=self._status,
+            ).load(language=lang)
+            text, raw_segments, duration_sec = engine.transcribe(
+                source, language=lang, timestamps=use_timestamps
+            )
+            segments = [
+                TranscriptSegment(start=float(s), end=float(e), text=txt)
+                for s, e, txt in raw_segments
+            ]
+            return TranscriptResult(
+                text=text,
+                segments=segments,
+                language=language or (self.engine_spec.languages[0] if len(self.engine_spec.languages) == 1 else "auto"),
+                engine_key=self.engine_name,
+                duration_sec=duration_sec,
             )
 
         raise RuntimeError(
-            f"{self.engine_spec.label} çalışma zamanı (onnxruntime) henüz kurulu değil."
+            f"{self.engine_spec.label} çalışma zamanı ({self.engine_spec.runtime}) henüz kurulu değil."
         )
 
     def _transcribe_whisper_turbo(

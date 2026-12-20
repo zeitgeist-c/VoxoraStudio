@@ -92,8 +92,11 @@ class ModelScannerTests(unittest.TestCase):
 
         self.assertEqual(model_manager.stt_weights_dir("whisper_turbo"), linked_stt)
         self.assertEqual(model_manager.weights_dir("chatterbox"), linked_tts)
-        self.assertTrue(model_manager.stt_state_for("whisper_turbo").installed)
-        self.assertEqual(model_manager.stt_state_for("whisper_turbo").linked_path, str(linked_stt))
+        wt_state = model_manager.stt_state_for("whisper_turbo")
+        self.assertTrue(wt_state.weights_ok)
+        self.assertEqual(wt_state.linked_path, str(linked_stt))
+        # faster_whisper isn't installed in this venv, so runtime_ok honestly reports False
+        self.assertEqual(wt_state.installed, wt_state.runtime_ok)
         self.assertEqual(model_manager.state_for("chatterbox").linked_path, str(linked_tts))
 
         # Unlinking via remove_* MUST keep external files intact!
@@ -110,6 +113,62 @@ class ModelScannerTests(unittest.TestCase):
         bad.mkdir()
         with self.assertRaises(ValueError):
             model_manager.link_local_model("stt", "whisper_turbo", bad)
+
+    def test_list_pc_drives_returns_existing_drives(self):
+        drives = model_scanner.list_pc_drives()
+        self.assertGreaterEqual(len(drives), 1)
+        for path, kind in drives:
+            self.assertTrue(path.is_dir())
+            self.assertIn(kind, ("fixed", "removable"))
+
+    def test_detects_renamed_whisper_turbo_via_architectural_fingerprint(self):
+        renamed = self.root / "random_backup_xyz" / "my_stt_blob"
+        renamed.mkdir(parents=True)
+        (renamed / "model.bin").write_bytes(b"weights")
+        (renamed / "tokenizer.json").write_text("{}", encoding="utf-8")
+        # 4-decoder-layer alignment heads (max layer index 3) + 128 mel bins = Whisper large-v3-turbo signature
+        (renamed / "config.json").write_text(
+            json.dumps({
+                "num_mel_bins": 128,
+                "alignment_heads": [[1, 0], [2, 1], [3, 4]],
+            }),
+            encoding="utf-8",
+        )
+        found = model_scanner.scan_for_models([self.root])
+        self.assertTrue(any(m.engine_key == "whisper_turbo" and m.path == renamed.resolve() for m in found))
+
+    def test_detects_renamed_qwen3_and_deep_appdata_models(self):
+        deep = self.root / "AppData" / "Local" / "SomeAIApp" / "d1" / "d2" / "d3" / "d4" / "d5" / "d6" / "d7" / "renamed_m"
+        deep.mkdir(parents=True)
+        (deep / "weights.safetensors").write_bytes(b"w")
+        (deep / "config.json").write_text(json.dumps({"model_type": "qwen3_asr"}), encoding="utf-8")
+
+        live_hits: list = []
+        found = model_scanner.scan_for_models([self.root], max_depth=16, on_found=live_hits.append)
+        self.assertTrue(any(m.engine_key == "qwen3_asr" and m.path == deep.resolve() for m in found))
+        self.assertEqual(len(live_hits), len(found))
+
+    def test_detects_renamed_chatterbox_folder(self):
+        renamed_cb = self.root / "some_other_program" / "voice_weights"
+        _make_chatterbox(renamed_cb)
+        found = model_scanner.scan_for_models([self.root])
+        self.assertTrue(any(m.engine_key == "chatterbox" and m.path == renamed_cb.resolve() for m in found))
+
+    def test_detects_sherpa_onnx_layouts_for_qwen3_and_cohere(self):
+        qw_dir = self.root / "custom_qwen_onnx"
+        qw_dir.mkdir(parents=True)
+        for f in ("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx"):
+            (qw_dir / f).write_bytes(b"x")
+
+        coh_dir = self.root / "cohere-transcribe-14-lang-int8"
+        coh_dir.mkdir(parents=True)
+        for f in ("encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"):
+            (coh_dir / f).write_bytes(b"x")
+
+        found = model_scanner.scan_for_models([self.root])
+        hits = {(m.engine_key, m.path) for m in found}
+        self.assertIn(("qwen3_asr", qw_dir.resolve()), hits)
+        self.assertIn(("cohere_transcribe", coh_dir.resolve()), hits)
 
 
 if __name__ == "__main__":

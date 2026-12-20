@@ -47,7 +47,6 @@ TOOL_ACTION_SPECS: dict[int, tuple[str, str, bool]] = {
     5: ("İyileştir", "enhance", True),
     6: ("Hızı Uygula", "speed", True),
     7: ("Videoya Göm", "subtitles", True),
-    8: ("", "info", False),
 }
 
 

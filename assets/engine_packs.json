@@ -45,11 +45,24 @@
   "stt_engines": {
     "balbal_v2": {
       "repo_id": "erayyapagci/balbal-v2",
-      "allow_patterns": ["config.json", "model.json", "onnx/*.onnx", "onnx/*.onnx.data", "onnx/*.json", "tokenizer/*", "lm/*"]
+      "allow_patterns": [
+        "config.json",
+        "model.json",
+        "onnx/model-plain.onnx",
+        "onnx/model-plain.onnx.data",
+        "tokenizer/tokenizer.vocab"
+      ]
     },
     "balbal_v2_manas": {
       "repo_id": "erayyapagci/balbal-v2-manas",
-      "allow_patterns": ["config.json", "mem-efficient/model.json", "mem-efficient/onnx/*.onnx", "mem-efficient/onnx/*.onnx.data", "lm/*", "*.json", "tokenizer/*"]
+      "allow_patterns": [
+        "config.json",
+        "model.json",
+        "mem-efficient/model.json",
+        "mem-efficient/onnx/model-plain.onnx",
+        "mem-efficient/onnx/model-plain.onnx.data",
+        "tokenizer/tokenizer.vocab"
+      ]
     },
     "whisper_turbo": {
       "repo_id": "deepdml/faster-whisper-large-v3-turbo-ct2",
@@ -62,20 +75,42 @@
       ]
     },
     "parakeet_v2": {
-      "repo_id": "nvidia/parakeet-tdt-0.6b-v2",
-      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
+      "repo_id": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+      "allow_patterns": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt"
+      ]
     },
     "parakeet_v3": {
-      "repo_id": "nvidia/parakeet-tdt-0.6b-v3",
-      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
+      "repo_id": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "allow_patterns": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt"
+      ]
     },
     "qwen3_asr": {
-      "repo_id": "Qwen/Qwen3-ASR-1.7B",
-      "allow_patterns": ["*.safetensors", "*.json", "*.txt"]
+      "repo_id": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "allow_patterns": [
+        "conv_frontend.onnx",
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "tokenizer/merges.txt",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer/vocab.json"
+      ]
     },
     "cohere_transcribe": {
-      "repo_id": "CohereLabs/cohere-transcribe-03-2026",
-      "allow_patterns": ["*.safetensors", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
+      "repo_id": "csukuangfj2/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01",
+      "allow_patterns": [
+        "encoder.int8.onnx",
+        "encoder.int8.onnx.data",
+        "decoder.int8.onnx",
+        "tokens.txt"
+      ]
     }
   }
 }

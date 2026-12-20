@@ -57,9 +57,9 @@ exit /b 1
 :ffmpeg_pin_ok
 
 echo [1/7] Verifying required imports...
-REM EMA-ONNX-only build: torch/chatterbox/torchaudio NEVER ENTER the package.
-REM Downloadable engines (.vxp) bring their own libraries.
-"%PYEXE%" -c "import PyQt6, sounddevice, soundfile, pydub, send2trash, numpy, onnxruntime, PyInstaller, normalizer_tr; print('[OK] All imports fine (no torch, EMA ONNX)')"
+REM EMA-ONNX + CPU/CUDA STT build: torch/chatterbox/torchaudio NEVER ENTER the package.
+REM Downloadable TTS engines (.vxp) bring their own libraries.
+"%PYEXE%" -c "import PyQt6, sounddevice, soundfile, pydub, send2trash, numpy, onnxruntime, faster_whisper, sherpa_onnx, PyInstaller, normalizer_tr; print('[OK] All imports fine (no torch, EMA ONNX + STT)')"
 if errorlevel 1 (
     echo [ERROR] Import check failed. Run setup.bat first.
     if not defined VOXORA_NONINTERACTIVE pause
@@ -90,6 +90,11 @@ REM Language catalogue is a single static module now; no extra hidden imports ne
     --hidden-import "numpy" ^
     --hidden-import "onnxruntime" ^
     --collect-all "normalizer_tr" ^
+    --collect-all "faster_whisper" ^
+    --collect-all "ctranslate2" ^
+    --collect-all "tokenizers" ^
+    --collect-all "av" ^
+    --collect-all "sherpa_onnx" ^
     --exclude-module "matplotlib" ^
     --exclude-module "pandas" ^
     --exclude-module "notebook" ^

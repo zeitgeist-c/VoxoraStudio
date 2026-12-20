@@ -1,8 +1,8 @@
 {
   "components": [
     {
-      "bom-ref": "requirements-L29",
-      "description": "requirements line 29: PyInstaller==6.22.3",
+      "bom-ref": "requirements-L44",
+      "description": "requirements line 44: PyInstaller==6.22.3",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -17,7 +17,7 @@
     },
     {
       "bom-ref": "requirements-L9",
-      "description": "requirements line 9: PyQt6==6.12.0",
+      "description": "requirements line 9: PyQt6==6.12.1",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -26,13 +26,13 @@
         }
       ],
       "name": "PyQt6",
-      "purl": "pkg:pypi/pyqt6@6.12.0",
+      "purl": "pkg:pypi/pyqt6@6.12.1",
       "type": "library",
-      "version": "6.12.0"
+      "version": "6.12.1"
     },
     {
       "bom-ref": "requirements-L10",
-      "description": "requirements line 10: PyQt6-Qt6==6.12.0",
+      "description": "requirements line 10: PyQt6-Qt6==6.12.1",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -41,13 +41,13 @@
         }
       ],
       "name": "PyQt6-Qt6",
-      "purl": "pkg:pypi/pyqt6-qt6@6.12.0",
+      "purl": "pkg:pypi/pyqt6-qt6@6.12.1",
       "type": "library",
-      "version": "6.12.0"
+      "version": "6.12.1"
     },
     {
       "bom-ref": "requirements-L11",
-      "description": "requirements line 11: PyQt6-sip==13.13.0",
+      "description": "requirements line 11: PyQt6-sip==13.13.1",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -56,13 +56,28 @@
         }
       ],
       "name": "PyQt6-sip",
-      "purl": "pkg:pypi/pyqt6-sip@13.13.0",
+      "purl": "pkg:pypi/pyqt6-sip@13.13.1",
       "type": "library",
-      "version": "13.13.0"
+      "version": "13.13.1"
     },
     {
-      "bom-ref": "requirements-L31",
-      "description": "requirements line 31: altgraph==0.17.5",
+      "bom-ref": "requirements-L32",
+      "description": "requirements line 32: PyYAML==6.0.5",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/PyYAML/"
+        }
+      ],
+      "name": "PyYAML",
+      "purl": "pkg:pypi/pyyaml@6.0.5",
+      "type": "library",
+      "version": "6.0.5"
+    },
+    {
+      "bom-ref": "requirements-L46",
+      "description": "requirements line 46: altgraph==0.17.5",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -74,6 +89,36 @@
       "purl": "pkg:pypi/altgraph@0.17.5",
       "type": "library",
       "version": "0.17.5"
+    },
+    {
+      "bom-ref": "requirements-L25",
+      "description": "requirements line 25: anyio==4.16.0",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/anyio/"
+        }
+      ],
+      "name": "anyio",
+      "purl": "pkg:pypi/anyio@4.16.0",
+      "type": "library",
+      "version": "4.16.0"
+    },
+    {
+      "bom-ref": "requirements-L41",
+      "description": "requirements line 41: av==18.1.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/av/"
+        }
+      ],
+      "name": "av",
+      "purl": "pkg:pypi/av@18.1.1",
+      "type": "library",
+      "version": "18.1.1"
     },
     {
       "bom-ref": "requirements-L20",
@@ -121,8 +166,68 @@
       "version": "3.5.2"
     },
     {
-      "bom-ref": "requirements-L25",
-      "description": "requirements line 25: filelock==4.2.1",
+      "bom-ref": "requirements-L26",
+      "description": "requirements line 26: click==8.5.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/click/"
+        }
+      ],
+      "name": "click",
+      "purl": "pkg:pypi/click@8.5.1",
+      "type": "library",
+      "version": "8.5.1"
+    },
+    {
+      "bom-ref": "requirements-L27",
+      "description": "requirements line 27: colorama==0.4.6",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/colorama/"
+        }
+      ],
+      "name": "colorama",
+      "purl": "pkg:pypi/colorama@0.4.6",
+      "type": "library",
+      "version": "0.4.6"
+    },
+    {
+      "bom-ref": "requirements-L39",
+      "description": "requirements line 39: ctranslate2==4.9.4",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/ctranslate2/"
+        }
+      ],
+      "name": "ctranslate2",
+      "purl": "pkg:pypi/ctranslate2@4.9.4",
+      "type": "library",
+      "version": "4.9.4"
+    },
+    {
+      "bom-ref": "requirements-L38",
+      "description": "requirements line 38: faster-whisper==1.2.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/faster-whisper/"
+        }
+      ],
+      "name": "faster-whisper",
+      "purl": "pkg:pypi/faster-whisper@1.2.1",
+      "type": "library",
+      "version": "1.2.1"
+    },
+    {
+      "bom-ref": "requirements-L28",
+      "description": "requirements line 28: filelock==4.4.2",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -131,13 +236,28 @@
         }
       ],
       "name": "filelock",
-      "purl": "pkg:pypi/filelock@4.2.1",
+      "purl": "pkg:pypi/filelock@4.4.2",
       "type": "library",
-      "version": "4.2.1"
+      "version": "4.4.2"
     },
     {
-      "bom-ref": "requirements-L26",
-      "description": "requirements line 26: fsspec==2026.9.0",
+      "bom-ref": "requirements-L36",
+      "description": "requirements line 36: flatbuffers==26.12.11",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/flatbuffers/"
+        }
+      ],
+      "name": "flatbuffers",
+      "purl": "pkg:pypi/flatbuffers@26.12.11",
+      "type": "library",
+      "version": "26.12.11"
+    },
+    {
+      "bom-ref": "requirements-L29",
+      "description": "requirements line 29: fsspec==2026.9.0",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -151,8 +271,8 @@
       "version": "2026.9.0"
     },
     {
-      "bom-ref": "requirements-L27",
-      "description": "requirements line 27: hf-xet==1.7.0",
+      "bom-ref": "requirements-L30",
+      "description": "requirements line 30: hf-xet==1.7.0",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -164,6 +284,21 @@
       "purl": "pkg:pypi/hf-xet@1.7.0",
       "type": "library",
       "version": "1.7.0"
+    },
+    {
+      "bom-ref": "requirements-L31",
+      "description": "requirements line 31: httpx2==2.18.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/httpx2/"
+        }
+      ],
+      "name": "httpx2",
+      "purl": "pkg:pypi/httpx2@2.18.1",
+      "type": "library",
+      "version": "2.18.1"
     },
     {
       "bom-ref": "requirements-L24",
@@ -241,8 +376,8 @@
       "version": "1.31.1"
     },
     {
-      "bom-ref": "requirements-L32",
-      "description": "requirements line 32: packaging==26.3",
+      "bom-ref": "requirements-L47",
+      "description": "requirements line 47: packaging==26.3",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -256,8 +391,8 @@
       "version": "26.3"
     },
     {
-      "bom-ref": "requirements-L33",
-      "description": "requirements line 33: pefile==2024.8.26",
+      "bom-ref": "requirements-L48",
+      "description": "requirements line 48: pefile==2024.8.26",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -269,6 +404,21 @@
       "purl": "pkg:pypi/pefile@2024.8.26",
       "type": "library",
       "version": "2024.8.26"
+    },
+    {
+      "bom-ref": "requirements-L37",
+      "description": "requirements line 37: protobuf==7.37.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/protobuf/"
+        }
+      ],
+      "name": "protobuf",
+      "purl": "pkg:pypi/protobuf@7.37.1",
+      "type": "library",
+      "version": "7.37.1"
     },
     {
       "bom-ref": "requirements-L16",
@@ -301,8 +451,8 @@
       "version": "0.25.1"
     },
     {
-      "bom-ref": "requirements-L30",
-      "description": "requirements line 30: pyinstaller-hooks-contrib==2026.9",
+      "bom-ref": "requirements-L45",
+      "description": "requirements line 45: pyinstaller-hooks-contrib==2026.9",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -316,8 +466,8 @@
       "version": "2026.9"
     },
     {
-      "bom-ref": "requirements-L34",
-      "description": "requirements line 34: pywin32-ctypes==0.2.3",
+      "bom-ref": "requirements-L49",
+      "description": "requirements line 49: pywin32-ctypes==0.2.3",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -361,6 +511,51 @@
       "version": "2.1.0"
     },
     {
+      "bom-ref": "requirements-L50",
+      "description": "requirements line 50: setuptools==84.2.1",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/setuptools/"
+        }
+      ],
+      "name": "setuptools",
+      "purl": "pkg:pypi/setuptools@84.2.1",
+      "type": "library",
+      "version": "84.2.1"
+    },
+    {
+      "bom-ref": "requirements-L42",
+      "description": "requirements line 42: sherpa-onnx==2.0.4",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/sherpa-onnx/"
+        }
+      ],
+      "name": "sherpa-onnx",
+      "purl": "pkg:pypi/sherpa-onnx@2.0.4",
+      "type": "library",
+      "version": "2.0.4"
+    },
+    {
+      "bom-ref": "requirements-L43",
+      "description": "requirements line 43: sherpa-onnx-core==2.0.4",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/sherpa-onnx-core/"
+        }
+      ],
+      "name": "sherpa-onnx-core",
+      "purl": "pkg:pypi/sherpa-onnx-core@2.0.4",
+      "type": "library",
+      "version": "2.0.4"
+    },
+    {
       "bom-ref": "requirements-L13",
       "description": "requirements line 13: sounddevice==0.5.6",
       "externalReferences": [
@@ -391,8 +586,53 @@
       "version": "0.14.0"
     },
     {
-      "bom-ref": "requirements-L28",
-      "description": "requirements line 28: typing_extensions==4.16.0",
+      "bom-ref": "requirements-L40",
+      "description": "requirements line 40: tokenizers==0.23.3",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/tokenizers/"
+        }
+      ],
+      "name": "tokenizers",
+      "purl": "pkg:pypi/tokenizers@0.23.3",
+      "type": "library",
+      "version": "0.23.3"
+    },
+    {
+      "bom-ref": "requirements-L33",
+      "description": "requirements line 33: tqdm==4.70.2",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/tqdm/"
+        }
+      ],
+      "name": "tqdm",
+      "purl": "pkg:pypi/tqdm@4.70.2",
+      "type": "library",
+      "version": "4.70.2"
+    },
+    {
+      "bom-ref": "requirements-L34",
+      "description": "requirements line 34: truststore==0.10.5",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "type": "distribution",
+          "url": "https://pypi.org/simple/truststore/"
+        }
+      ],
+      "name": "truststore",
+      "purl": "pkg:pypi/truststore@0.10.5",
+      "type": "library",
+      "version": "0.10.5"
+    },
+    {
+      "bom-ref": "requirements-L35",
+      "description": "requirements line 35: typing_extensions==4.16.0",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -496,6 +736,54 @@
     },
     {
       "ref": "requirements-L34"
+    },
+    {
+      "ref": "requirements-L35"
+    },
+    {
+      "ref": "requirements-L36"
+    },
+    {
+      "ref": "requirements-L37"
+    },
+    {
+      "ref": "requirements-L38"
+    },
+    {
+      "ref": "requirements-L39"
+    },
+    {
+      "ref": "requirements-L40"
+    },
+    {
+      "ref": "requirements-L41"
+    },
+    {
+      "ref": "requirements-L42"
+    },
+    {
+      "ref": "requirements-L43"
+    },
+    {
+      "ref": "requirements-L44"
+    },
+    {
+      "ref": "requirements-L45"
+    },
+    {
+      "ref": "requirements-L46"
+    },
+    {
+      "ref": "requirements-L47"
+    },
+    {
+      "ref": "requirements-L48"
+    },
+    {
+      "ref": "requirements-L49"
+    },
+    {
+      "ref": "requirements-L50"
     },
     {
       "ref": "requirements-L7"

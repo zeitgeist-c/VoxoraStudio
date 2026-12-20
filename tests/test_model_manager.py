@@ -354,6 +354,61 @@ class DownloadPatternTests(unittest.TestCase):
             self.assertIn(str(code), str(ctx.exception))
             self.assertIn("HF_TOKEN", str(ctx.exception))
 
+    def test_worker_progress_handles_over_2gb_without_overflow(self):
+        from PyQt6.QtWidgets import QApplication
+        from app.workers import SttModelInstallWorker, ModelInstallWorker
+
+        QApplication.instance() or QApplication([])
+        received: list[tuple] = []
+        big_total = 3_500_000_000  # > 2.14 GB (signed 32-bit int max)
+        big_done = 2_472_222_720
+
+        w1 = SttModelInstallWorker("parakeet_v2")
+        w1.progress.connect(lambda d, t, s, r: received.append((d, t, s, r)))
+        w1.progress.emit(big_done, big_total, 10_000_000.0, 102.0)
+
+        w2 = ModelInstallWorker("chatterbox")
+        w2.progress.connect(lambda d, t, s, r: received.append((d, t, s, r)))
+        w2.progress.emit(big_done, big_total, 10_000_000.0, 102.0)
+
+        self.assertEqual(len(received), 2)
+        self.assertEqual(received[0][0], big_done)
+        self.assertEqual(received[0][1], big_total)
+
+    def test_download_hf_model_emits_cumulative_multi_file_progress(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        manifest = {
+            "sha": "rev1",
+            "siblings": [
+                {"rfilename": "a.bin", "size": 100},
+                {"rfilename": "b.bin", "size": 200},
+            ],
+        }
+        events: list[tuple[int, int]] = []
+
+        def fake_dl(url, dest, *, expected_size=0, on_progress=None, **_kwargs):
+            if on_progress:
+                on_progress(downloader.DownloadProgress(expected_size // 2, expected_size, 50.0, 1.0, Path(dest).name))
+                on_progress(downloader.DownloadProgress(expected_size, expected_size, 50.0, 0.0, Path(dest).name))
+            Path(dest).write_bytes(b"x" * expected_size)
+            return Path(dest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(downloader, "_hf_manifest", return_value=manifest), \
+                 patch.object(downloader, "download_file", side_effect=fake_dl):
+                downloader.download_hf_model(
+                    "org/repo",
+                    tmp,
+                    allow_patterns=["a.bin", "b.bin"],
+                    on_progress=lambda p: events.append((p.completed, p.total)),
+                )
+        # Final event MUST equal full combined 300/300 bytes!
+        self.assertEqual(events[-1], (300, 300))
+        self.assertTrue(all(tot == 300 for _, tot in events))
+
 
 if __name__ == "__main__":
     unittest.main()

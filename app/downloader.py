@@ -45,8 +45,8 @@ __all__ = [
     "free_space_for",
 ]
 
-_CHUNK = 256 * 1024
-_TIMEOUT = 60
+_CHUNK = 128 * 1024
+_TIMEOUT = 20
 _USER_AGENT = "VoxoraStudio/1.0 (+https://github.com/zeitgeist-c/VoxoraStudio)"
 #: attempts per file (resuming where it left off).
 _ATTEMPTS = 3
@@ -193,6 +193,7 @@ def download_file(
                         while True:
                             check()
                             block = response.read(_CHUNK)
+                            check()
                             if not block:
                                 break
                             sink.write(block)
@@ -211,6 +212,8 @@ def download_file(
         except Cancelled:
             raise
         except urllib.error.HTTPError as exc:
+            if should_stop is not None and should_stop():
+                raise Cancelled() from None
             if exc.code == 416 and part.is_file():
                 part.unlink(missing_ok=True)
                 offset = 0
@@ -228,6 +231,8 @@ def download_file(
             completed_base = offset
             received = 0
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, DownloadError) as exc:
+            if should_stop is not None and should_stop():
+                raise Cancelled() from None
             # Corrupt content downloads corrupt again next time: drop the half file so
             # so the retry makes a clean download.
             if isinstance(exc, DownloadError) and part.is_file():
@@ -351,30 +356,66 @@ def download_hf_model(
     for row in rows:
         row["path"] = _safe_relative(row["path"], target_dir)
 
+    total_bytes = sum(row["size"] for row in rows)
+    completed_before = 0
     remaining_bytes = 0
     for row in rows:
         existing = target_dir / row["path"]
         if existing.is_file() and _matches(existing, row["size"], row["sha256"]):
+            completed_before += row["size"]
             continue
         remaining_bytes += row["size"]
     if remaining_bytes > 0:
         free_space_for(target_dir, remaining_bytes)
 
+    if on_progress and total_bytes > 0:
+        on_progress(DownloadProgress(
+            completed=completed_before,
+            total=total_bytes,
+            speed=0.0,
+            remaining=None,
+            filename=repo_id,
+            phase="connecting",
+        ))
+
     for row in rows:
         name = row["path"]
+        existing = target_dir / name
+        if existing.is_file() and _matches(existing, row["size"], row["sha256"]):
+            continue
+        file_offset = completed_before
+
+        def _cumulative_progress(update: DownloadProgress, base: int = file_offset) -> None:
+            if on_progress is None:
+                return
+            cum_total = total_bytes if total_bytes > 0 else update.total
+            cum_done = base + update.completed
+            rem = None
+            if cum_total and update.speed > 0:
+                rem = max(0.0, (cum_total - cum_done) / update.speed)
+            on_progress(DownloadProgress(
+                completed=cum_done,
+                total=cum_total,
+                speed=update.speed,
+                remaining=rem if rem is not None else update.remaining,
+                filename=update.filename,
+                phase=update.phase,
+            ))
+
         url = (
             f"https://huggingface.co/{repo_id}/resolve/{revision}/"
             f"{urllib.parse.quote(name)}?download=true"
         )
         download_file(
             url,
-            target_dir / name,
+            existing,
             expected_size=row["size"],
             expected_sha256=row["sha256"],
             revision=revision,
             should_stop=should_stop,
-            on_progress=on_progress,
+            on_progress=_cumulative_progress if on_progress else None,
         )
+        completed_before += row["size"]
     return target_dir
 
 

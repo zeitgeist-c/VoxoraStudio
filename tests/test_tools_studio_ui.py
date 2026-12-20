@@ -38,21 +38,41 @@ class ToolsStudioUiTests(unittest.TestCase):
         self.addCleanup(i18n.set_language, "en")
         return win
 
-    def test_all_nine_tools_present_and_header_action_syncs(self):
+    def test_all_eight_tools_present_and_sysinfo_in_settings(self):
         win = self._window({"ui_language": "tr"})
-        self.assertEqual(len(win._tool_buttons), 9)
-        self.assertEqual(win._tool_stack.count(), 9)
+        self.assertEqual(len(win._tool_buttons), 8)
+        self.assertEqual(win._tool_stack.count(), 8)
 
         win._switch_page(2, animate=False)
-        for idx, expected_vis in ((0, True), (1, True), (2, True), (3, True), (4, True), (5, True), (6, True), (7, True), (8, False)):
+        for idx in range(8):
             win._switch_tool(idx)
             self.assertEqual(win._tool_stack.currentIndex(), idx)
-            self.assertEqual(not win.btn_compress_start.isHidden(), expected_vis)
+            self.assertFalse(win.btn_compress_start.isHidden())
 
         win._switch_tool(1)
         self.assertEqual(win.btn_compress_start.text(), "Sesi Çıkar")
         win._switch_tool(0)
         self.assertEqual(win.btn_compress_start.text(), "Sıkıştırmayı Başlat")
+
+        # Sistem Bilgisi moved into Settings tab (index 6)
+        self.assertEqual(len(win._settings_cat_buttons), 7)
+        self.assertEqual(win._settings_stack.count(), 7)
+        win._switch_page(4, animate=False)
+        win._switch_settings_cat(6)
+        self.assertEqual(win._settings_stack.currentIndex(), 6)
+        self.assertTrue(win._settings_stack.widget(6).isAncestorOf(win.btn_system_info))
+
+    def test_ui_chime_sounds_valid_wav_and_safe_offscreen(self):
+        from app import ui_sounds
+
+        for kind in ("save", "tray"):
+            data = ui_sounds._build_chime_wav(kind)
+            self.assertTrue(data.startswith(b"RIFF"))
+            self.assertIn(b"WAVE", data[:16])
+            self.assertGreater(len(data), 1000)
+        # QT_QPA_PLATFORM is "offscreen" in tests, so play_ui_sound must skip cleanly
+        self.assertFalse(ui_sounds.play_ui_sound("save"))
+        self.assertFalse(ui_sounds.play_ui_sound("tray"))
 
     def test_send_to_stt_switches_to_stt_studio(self):
         win = self._window({"ui_language": "tr"})

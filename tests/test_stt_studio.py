@@ -48,12 +48,14 @@ class SttRegistryTests(unittest.TestCase):
             self.assertTrue(stt_engines.spec(key).timestamps, key)
 
         qwen = stt_engines.spec("qwen3_asr")
-        self.assertTrue(qwen.requires_cuda)
+        self.assertFalse(qwen.requires_cuda)
+        self.assertTrue(qwen.cpu_ok)
         ok, _ = stt_engines.availability(qwen, cuda=False, disk_free_gb=500.0)
-        self.assertFalse(ok)
+        self.assertTrue(ok)
 
         cohere = stt_engines.spec("cohere_transcribe")
-        self.assertTrue(cohere.gated)
+        self.assertFalse(cohere.gated)
+        self.assertTrue(cohere.cpu_ok)
 
     def test_language_filters(self):
         self.assertTrue(stt_engines.matches_language_filter(stt_engines.spec("balbal_v2"), "tr"))
@@ -187,7 +189,24 @@ class SttLayoutBUiTests(unittest.TestCase):
         win._set_models_lang_filter("en")
         self.assertFalse(win._stt_model_cards["parakeet_v2"]["card"].isHidden())
         self.assertTrue(win._stt_model_cards["balbal_v2"]["card"].isHidden())
+
+        # Inline cancel button present on STT & TTS cards
+        self.assertIn("cancel", win._stt_model_cards["parakeet_v2"])
+        self.assertIn("cancel", win._model_cards["chatterbox"])
+        self.assertTrue(win._stt_model_cards["parakeet_v2"]["cancel"].isHidden())
+
+        # Live badge retranslation: Turkish vs English
+        i18n.set_language("tr")
+        win._refresh_models_page()
+        tr_texts = [lbl.text() for lbl, _, _ in win._stt_model_cards["parakeet_v2"]["badge_bindings"]]
+        self.assertIn("İngilizce", tr_texts)
+        self.assertIn("⏱ Var", tr_texts)
+
         i18n.set_language("en")
+        win._refresh_models_page()
+        en_texts = [lbl.text() for lbl, _, _ in win._stt_model_cards["parakeet_v2"]["badge_bindings"]]
+        self.assertIn("English", en_texts)
+        self.assertIn("⏱ Available", en_texts)
 
     def test_srt_and_vtt_buttons_follow_timestamp_availability(self):
         win, _ = self._window({"ui_language": "tr"})

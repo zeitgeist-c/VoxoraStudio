@@ -10,6 +10,7 @@ from i18n import t
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -398,16 +399,20 @@ class SynthesisDialog(QDialog):
 
 
 class ModelScanDialog(QDialog):
-    """Scan local folders and link already-downloaded models without re-downloading."""
+    """Scan all PC drives (or a chosen folder) and link existing models live."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        from app import model_scanner
+
         self.setObjectName("modelScanDialog")
         self.setWindowIcon(application_icon())
         self.setWindowTitle(t("Yerel Model Ara"))
-        self.resize(700, 480)
+        self.resize(740, 520)
         self._worker = None
         self._linked_count = 0
+        self._seen_keys: set[tuple[str, str, str]] = set()
+        self._drive_checks: list[tuple[QCheckBox, object]] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 22, 24, 22)
@@ -416,7 +421,7 @@ class ModelScanDialog(QDialog):
         self.state_pill = StatusPill(t("Hazır"), "info", self)
         self.header = PageHeader(
             t("Bilgisayarda model ara"),
-            t("Başka bir klasörde zaten indirilmiş modeller varsa yeniden indirmeden bağlayabilirsiniz."),
+            t("Tüm disklerdeki mevcut modelleri (farklı klasör adları dahil) otomatik bulup bağlar."),
             self.state_pill,
             self,
         )
@@ -427,13 +432,32 @@ class ModelScanDialog(QDialog):
 
         controls_card = SectionCard(parent=self)
         controls_card.setProperty("context", "dialogBody")
+
+        # Drive selection row (auto-detected fixed & removable drives)
+        drives = model_scanner.list_pc_drives()
+        drives_row = QHBoxLayout()
+        drives_row.setSpacing(10)
+        drives_lbl = QLabel(t("Taranacak diskler:"), controls_card)
+        drives_lbl.setObjectName("modelMeta")
+        drives_row.addWidget(drives_lbl)
+        for drive_path, kind in drives:
+            label = str(drive_path)
+            if kind == "removable":
+                label = f"{drive_path} ({t('Çıkarılabilir')})"
+            cb = QCheckBox(label, controls_card)
+            cb.setChecked(kind == "fixed")
+            drives_row.addWidget(cb)
+            self._drive_checks.append((cb, drive_path))
+        drives_row.addStretch(1)
+        controls_card.content_layout.addLayout(drives_row)
+
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(8)
         self.btn_quick_scan = ActionButton(
-            t("Bilgisayarda Hızlı Ara"), controls_card, variant="primary", size="small", icon_name="search"
+            t("Tüm Bilgisayarı Tara"), controls_card, variant="primary", size="small", icon_name="search"
         )
         self.btn_pick_folder = ActionButton(
-            t("Klasör Seç ve Tara"), controls_card, variant="secondary", size="small", icon_name="folder"
+            t("Özel Klasör Seç"), controls_card, variant="secondary", size="small", icon_name="folder"
         )
         self.btn_stop = ActionButton(
             t("Durdur"), controls_card, variant="ghost", size="small", icon_name="stop"
@@ -446,7 +470,7 @@ class ModelScanDialog(QDialog):
         controls_card.content_layout.addLayout(ctrl_row)
 
         self.status_label = QLabel(
-            t("Hızlı arama; Hugging Face önbelleği, İndirilenler ve Model klasörlerini tarar."),
+            t("Önce yapay zekâ ve önbellek klasörleri, ardından seçili tüm diskler paralel taranır. Bulunanlar anında listelenir."),
             controls_card,
         )
         self.status_label.setObjectName("dialogStatus")
@@ -481,7 +505,7 @@ class ModelScanDialog(QDialog):
         action_layout.addWidget(self.btn_link)
         root.addWidget(actions)
 
-        self.btn_quick_scan.clicked.connect(lambda: self._start_scan(None))
+        self.btn_quick_scan.clicked.connect(self._on_scan_drives)
         self.btn_pick_folder.clicked.connect(self._on_pick_folder)
         self.btn_stop.clicked.connect(self._on_stop_scan)
         self.btn_link.clicked.connect(self._on_link_selected)
@@ -492,6 +516,18 @@ class ModelScanDialog(QDialog):
     @property
     def linked_count(self) -> int:
         return self._linked_count
+
+    def selected_drives(self) -> list:
+        return [path for cb, path in self._drive_checks if cb.isChecked()]
+
+    def _on_scan_drives(self) -> None:
+        drives = self.selected_drives()
+        if not drives:
+            self.state_pill.setText(t("Uyarı"))
+            self.state_pill.set_tone("warning")
+            self.status_label.setText(t("En az bir disk seçin."))
+            return
+        self._start_scan(drives)
 
     def _on_pick_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, t("Taranacak klasörü seçin"))
@@ -507,18 +543,22 @@ class ModelScanDialog(QDialog):
         if self._worker is not None and self._worker.isRunning():
             return
         self.results_list.clear()
+        self._seen_keys.clear()
         self.btn_link.setEnabled(False)
         self.btn_quick_scan.setEnabled(False)
         self.btn_pick_folder.setEnabled(False)
         self.btn_stop.setEnabled(True)
+        for cb, _ in self._drive_checks:
+            cb.setEnabled(False)
         self.progress.setRange(0, 0)
         self.progress.setVisible(True)
         self.state_pill.setText(t("Taranıyor"))
         self.state_pill.set_tone("info")
         self.status_label.setText(t("Klasörler taranıyor…"))
 
-        worker = ModelScanWorker(roots, parent=self)
+        worker = ModelScanWorker(roots, max_depth=16, parent=self)
         worker.progress.connect(self._on_scan_progress)
+        worker.found_one.connect(self._append_discovered)
         worker.finished_ok.connect(self._on_scan_done)
         worker.failed.connect(self._on_scan_failed)
         worker.finished.connect(self._on_worker_finished)
@@ -536,6 +576,14 @@ class ModelScanDialog(QDialog):
             self._worker.request_cancel()
             self._worker.wait(2000)
 
+    def _restore_scan_controls(self) -> None:
+        self.progress.setVisible(False)
+        self.btn_quick_scan.setEnabled(True)
+        self.btn_pick_folder.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        for cb, _ in self._drive_checks:
+            cb.setEnabled(True)
+
     def _on_worker_finished(self) -> None:
         worker = self.sender()
         if self._worker is worker:
@@ -543,57 +591,64 @@ class ModelScanDialog(QDialog):
         if worker is not None:
             worker.deleteLater()
 
-    def _on_scan_progress(self, path_text: str) -> None:
-        short = path_text if len(path_text) <= 84 else "…" + path_text[-83:]
-        self.status_label.setText(t("Taranıyor: {path}", path=short))
+    def _on_scan_progress(self, count: int, path_text: str) -> None:
+        if not path_text:
+            return
+        short = path_text if len(path_text) <= 72 else "…" + path_text[-71:]
+        self.status_label.setText(t("{count} klasör tarandı · {path}", count=count, path=short))
 
     def _on_scan_failed(self, message: str) -> None:
-        self.progress.setVisible(False)
-        self.btn_quick_scan.setEnabled(True)
-        self.btn_pick_folder.setEnabled(True)
-        self.btn_stop.setEnabled(False)
+        self._restore_scan_controls()
         self.state_pill.setText(t("Hata"))
         self.state_pill.set_tone("danger")
         self.status_label.setText(message)
 
-    def _on_scan_done(self, discovered: list) -> None:
-        self.progress.setVisible(False)
-        self.btn_quick_scan.setEnabled(True)
-        self.btn_pick_folder.setEnabled(True)
-        self.btn_stop.setEnabled(False)
-        self.populate_results(discovered)
-
-    def populate_results(self, discovered: list) -> None:
+    def _append_discovered(self, entry) -> None:
+        key = (entry.category, entry.engine_key, str(entry.path))
+        if key in self._seen_keys:
+            return
+        self._seen_keys.add(key)
         self.results_list.blockSignals(True)
-        self.results_list.clear()
-        for entry in discovered:
-            mb = entry.size_bytes / (1024 * 1024)
-            size_txt = f"{mb / 1024:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
-            kind = entry.category.upper()
-            linked_tag = f"  [{t('Zaten bağlı')}]" if entry.already_linked else ""
-            text = f"{entry.label} ({kind} · {size_txt}){linked_tag}\n{entry.path}"
-            item = QListWidgetItem(text)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(
-                Qt.CheckState.Unchecked if entry.already_linked else Qt.CheckState.Checked
-            )
-            item.setData(Qt.ItemDataRole.UserRole, entry)
-            self.results_list.addItem(item)
+        mb = entry.size_bytes / (1024 * 1024)
+        size_txt = f"{mb / 1024:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+        kind = entry.category.upper()
+        linked_tag = f"  [{t('Zaten bağlı')}]" if entry.already_linked else ""
+        text = f"{entry.label} ({kind} · {size_txt}){linked_tag}\n{entry.path}"
+        item = QListWidgetItem(text)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(
+            Qt.CheckState.Unchecked if entry.already_linked else Qt.CheckState.Checked
+        )
+        item.setData(Qt.ItemDataRole.UserRole, entry)
+        self.results_list.addItem(item)
         self.results_list.blockSignals(False)
+        self.state_pill.setText(t("{n} bulundu", n=self.results_list.count()))
+        self.state_pill.set_tone("success")
+        self._sync_link_button()
 
-        if not discovered:
+    def _on_scan_done(self, discovered: list) -> None:
+        self._restore_scan_controls()
+        for entry in discovered:
+            self._append_discovered(entry)
+        total = self.results_list.count()
+        if total == 0:
             self.state_pill.setText(t("Bulunamadı"))
             self.state_pill.set_tone("warning")
             self.status_label.setText(
                 t("Desteklenen model bulunamadı. Farklı bir klasör seçip tekrar deneyebilirsiniz.")
             )
         else:
-            self.state_pill.setText(t("{n} bulundu", n=len(discovered)))
+            self.state_pill.setText(t("{n} bulundu", n=total))
             self.state_pill.set_tone("success")
             self.status_label.setText(
-                t("{n} eşleşen model bulundu. Bağlamak istediklerinizi seçin.", n=len(discovered))
+                t("{n} eşleşen model bulundu. Bağlamak istediklerinizi seçin.", n=total)
             )
         self._sync_link_button()
+
+    def populate_results(self, discovered: list) -> None:
+        self.results_list.clear()
+        self._seen_keys.clear()
+        self._on_scan_done(discovered)
 
     def _sync_link_button(self) -> None:
         checked = sum(

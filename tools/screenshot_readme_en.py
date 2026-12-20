@@ -16,6 +16,7 @@ from app.main_window import MainWindow  # noqa: E402
 
 
 def build_window():
+    os.environ.setdefault("VOXORA_MODELS_DIR", r"C:\VoxoraStudio\models")
     patches = (
         patch.object(main_window, "load_settings", return_value={"ui_language": "en"}),
         patch.object(main_window, "load_history", return_value=[]),

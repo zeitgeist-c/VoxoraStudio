@@ -1062,6 +1062,7 @@ class MainWindow(QMainWindow):
             ("Görünüm", "settings", 3),
             ("Güncelleme", "upload", 4),
             ("Sıfırla", "reset", 5),
+            ("Sistem Bilgisi", "info", 6),
         ]
         self._settings_cat_icon_names = [icon_name for _, icon_name, _ in cat_items]
         for label, icon_name, index in cat_items:
@@ -1484,6 +1485,24 @@ class MainWindow(QMainWindow):
         reset_col.addStretch(1)
         self._settings_stack.addWidget(reset_panel)
 
+        # Kategori 6: Sistem Bilgisi
+        sys_body = QWidget()
+        sys_col = QVBoxLayout(sys_body)
+        sys_col.setContentsMargins(0, 0, 0, 0)
+        sys_col.setSpacing(14)
+        sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA ve ffmpeg durumu."))
+        self._bind_card(sys_card, "Sistem", "Motor, GPU, CUDA ve ffmpeg durumu.")
+        self.device_label = QLabel(t("Cihaz: hazırlanıyor"))
+        self.gpu_label = QLabel(t("GPU: kontrol ediliyor"))
+        self.btn_system_info = ActionButton(t("Ayrıntılı Bilgi"), variant="secondary", icon_name="info")
+        self._bind_text(self.btn_system_info.setText, "Ayrıntılı Bilgi")
+        sys_card.content_layout.addWidget(self.device_label)
+        sys_card.content_layout.addWidget(self.gpu_label)
+        sys_card.content_layout.addWidget(self.btn_system_info, alignment=Qt.AlignmentFlag.AlignLeft)
+        sys_col.addWidget(sys_card)
+        sys_col.addStretch(1)
+        self._settings_stack.addWidget(sys_body)
+
         settings_layout.addWidget(self._settings_stack, stretch=1)
         return self._make_scroll_page(settings_tab)
 
@@ -1574,7 +1593,7 @@ class MainWindow(QMainWindow):
         return self._make_scroll_page(history_tab)
 
     def _build_compress_page(self) -> QScrollArea:
-        """Araçlar — Maket A (Stüdyo Komuta Merkezi): gruplanmış sol ray + 9 araç."""
+        """Araçlar — Maket A (Stüdyo Komuta Merkezi): gruplanmış sol ray + 8 araç."""
         from app import media_tools
 
         compress_tab = QWidget()
@@ -1602,9 +1621,8 @@ class MainWindow(QMainWindow):
                 ("Ses İyileştir", "enhance", 5),
                 ("Hız & Tempo", "speed", 6),
             ]),
-            ("VİDEO & SİSTEM", [
+            ("VİDEO", [
                 ("Dublaj & Altyazı", "subtitles", 7),
-                ("Sistem Bilgisi", "info", 8),
             ]),
         ]
         for group_title, items in tool_groups:
@@ -1716,24 +1734,6 @@ class MainWindow(QMainWindow):
             if panel is not None:
                 self._tool_stack.addWidget(panel)
 
-        # Tool 8: System info
-        sys_body = QWidget()
-        sys_col = QVBoxLayout(sys_body)
-        sys_col.setContentsMargins(0, 0, 0, 0)
-        sys_col.setSpacing(14)
-        sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA ve ffmpeg durumu."))
-        self._bind_card(sys_card, "Sistem", "Motor, GPU, CUDA ve ffmpeg durumu.")
-        self.device_label = QLabel(t("Cihaz: hazırlanıyor"))
-        self.gpu_label = QLabel(t("GPU: kontrol ediliyor"))
-        self.btn_system_info = ActionButton(t("Ayrıntılı Bilgi"), variant="secondary", icon_name="info")
-        self._bind_text(self.btn_system_info.setText, "Ayrıntılı Bilgi")
-        sys_card.content_layout.addWidget(self.device_label)
-        sys_card.content_layout.addWidget(self.gpu_label)
-        sys_card.content_layout.addWidget(self.btn_system_info, alignment=Qt.AlignmentFlag.AlignLeft)
-        sys_col.addWidget(sys_card)
-        sys_col.addStretch(1)
-        self._tool_stack.addWidget(sys_body)
-
         compress_layout.addWidget(self._tool_stack, stretch=1)
         return self._make_scroll_page(compress_tab)
 
@@ -1819,14 +1819,17 @@ class MainWindow(QMainWindow):
 
             badges_row = QHBoxLayout()
             badges_row.setSpacing(5)
-            if spec.lang_badge:
-                badges_row.addWidget(self._make_spec_badge(spec.lang_badge, "lang"))
-            if spec.quality_badge:
-                badges_row.addWidget(self._make_spec_badge(spec.quality_badge, "metric"))
-            if spec.hardware_badge:
-                badges_row.addWidget(self._make_spec_badge(spec.hardware_badge, "meta"))
-            if spec.speed_badge:
-                badges_row.addWidget(self._make_spec_badge(spec.speed_badge, "meta"))
+            badge_bindings: list[tuple[QLabel, str, str]] = []
+            for raw_badge, tone in (
+                (spec.lang_badge, "lang"),
+                (spec.quality_badge, "metric"),
+                (spec.hardware_badge, "meta"),
+                (spec.speed_badge, "meta"),
+            ):
+                if raw_badge:
+                    b_lbl = self._make_spec_badge(raw_badge, tone)
+                    badges_row.addWidget(b_lbl)
+                    badge_bindings.append((b_lbl, "", raw_badge))
             badges_row.addStretch(1)
             card.content_layout.addLayout(badges_row)
 
@@ -1868,6 +1871,11 @@ class MainWindow(QMainWindow):
             action.clicked.connect(lambda _c=False, key=spec.key: self._on_model_install(key))
             row.addWidget(action)
 
+            btn_cancel = ActionButton(t("İptal"), variant="destructive", size="small", icon_name="stop")
+            btn_cancel.setVisible(False)
+            btn_cancel.clicked.connect(self.on_cancel_model_install)
+            row.addWidget(btn_cancel)
+
             remove = ActionButton(t("Kaldır"), variant="secondary", size="small", icon_name="delete")
             remove.setEnabled(state.installed and not spec.bundled)
             remove.clicked.connect(lambda _c=False, key=spec.key: self._on_model_remove(key))
@@ -1878,6 +1886,7 @@ class MainWindow(QMainWindow):
             self._model_cards[spec.key] = {
                 "status": status,
                 "action": action,
+                "cancel": btn_cancel,
                 "remove": remove,
                 "progress": progress,
                 "note": note,
@@ -1885,6 +1894,7 @@ class MainWindow(QMainWindow):
                 "size": size_label,
                 "card": card,
                 "badges": badges_row,
+                "badge_bindings": badge_bindings,
             }
         self._tts_models_grid.setColumnStretch(0, 1)
         self._tts_models_grid.setColumnStretch(1, 1)
@@ -1909,14 +1919,23 @@ class MainWindow(QMainWindow):
 
             badges_row = QHBoxLayout()
             badges_row.setSpacing(5)
-            badges_row.addWidget(self._make_spec_badge(spec.lang_badge, "lang"))
-            badges_row.addWidget(self._make_spec_badge(spec.quality_badge, "metric"))
-            badges_row.addWidget(self._make_spec_badge(spec.hardware_badge, "meta"))
-            badges_row.addWidget(self._make_spec_badge(spec.speed_badge, "meta"))
-            ts_text = f"⏱ {t(spec.timestamp_label)}"
-            badges_row.addWidget(self._make_spec_badge(ts_text, "ts" if spec.timestamps else "meta"))
+            stt_badge_bindings: list[tuple[QLabel, str, str]] = []
+            for raw_badge, tone in (
+                (spec.lang_badge, "lang"),
+                (spec.quality_badge, "metric"),
+                (spec.hardware_badge, "meta"),
+                (spec.speed_badge, "meta"),
+            ):
+                b_lbl = self._make_spec_badge(raw_badge, tone)
+                badges_row.addWidget(b_lbl)
+                stt_badge_bindings.append((b_lbl, "", raw_badge))
+            ts_lbl = self._make_spec_badge(f"⏱ {t(spec.timestamp_label)}", "ts" if spec.timestamps else "meta")
+            badges_row.addWidget(ts_lbl)
+            stt_badge_bindings.append((ts_lbl, "⏱ ", spec.timestamp_label))
             if spec.gated:
-                badges_row.addWidget(self._make_spec_badge("HF Onayı", "warn"))
+                gate_lbl = self._make_spec_badge("HF Onayı", "warn")
+                badges_row.addWidget(gate_lbl)
+                stt_badge_bindings.append((gate_lbl, "", "HF Onayı"))
             badges_row.addStretch(1)
             card.content_layout.addLayout(badges_row)
 
@@ -1968,6 +1987,11 @@ class MainWindow(QMainWindow):
             btn_install.clicked.connect(lambda _c=False, key=spec.key: self._on_stt_model_install(key))
             row.addWidget(btn_install)
 
+            btn_cancel = ActionButton(t("İptal"), variant="destructive", size="small", icon_name="stop")
+            btn_cancel.setVisible(False)
+            btn_cancel.clicked.connect(self.on_cancel_model_install)
+            row.addWidget(btn_cancel)
+
             btn_remove = ActionButton(t("Kaldır"), variant="secondary", size="small", icon_name="delete")
             btn_remove.setEnabled(state.installed)
             btn_remove.clicked.connect(lambda _c=False, key=spec.key: self._on_stt_model_remove(key))
@@ -1987,9 +2011,11 @@ class MainWindow(QMainWindow):
                 "warn": warn,
                 "progress": progress,
                 "install": btn_install,
+                "cancel": btn_cancel,
                 "remove": btn_remove,
                 "action": action,
                 "badges": badges_row,
+                "badge_bindings": stt_badge_bindings,
             }
         self._stt_models_grid.setColumnStretch(0, 1)
         self._stt_models_grid.setColumnStretch(1, 1)
@@ -2087,6 +2113,10 @@ class MainWindow(QMainWindow):
             if "size" in widgets:
                 widgets["size"].setText(t("İndirme boyutu: {size}", size=state.size_label))
             widgets["action"].setText(t("İndir"))
+            if "cancel" in widgets:
+                widgets["cancel"].setText(t("İptal"))
+            for b_lbl, prefix, raw_key in widgets.get("badge_bindings", ()):
+                b_lbl.setText(f"{prefix}{t(raw_key)}")
             remove_label = t("Bağlantıyı Kaldır") if state.linked_path else t("Kaldır")
             widgets["remove"].setText(remove_label)
             widgets["status"].setText(state.status_text())
@@ -2150,11 +2180,19 @@ class MainWindow(QMainWindow):
                 sw["note"].setText(t("Bağlı konum: {path}", path=state.linked_path))
                 sw["note"].setToolTip(state.linked_path)
             else:
+                rt_ok, rt_reason = stt_registry.runtime_available(spec)
+                if not rt_ok and usable:
+                    sw["warn"].setText(rt_reason)
+                    sw["warn"].setVisible(True)
                 sw["note"].setText(t(spec.notice))
                 sw["note"].setToolTip("")
+            for b_lbl, prefix, raw_key in sw.get("badge_bindings", ()):
+                b_lbl.setText(f"{prefix}{t(raw_key)}")
             if "install" in sw:
                 sw["install"].setText(t("İndir"))
                 sw["install"].setEnabled(usable and state.download_available and not state.installed and not busy)
+            if "cancel" in sw:
+                sw["cancel"].setText(t("İptal"))
             if "remove" in sw:
                 sw["remove"].setText(t("Bağlantıyı Kaldır") if state.linked_path else t("Kaldır"))
                 sw["remove"].setEnabled((state.installed or bool(state.linked_path)) and not busy)
@@ -2225,6 +2263,9 @@ class MainWindow(QMainWindow):
             if spec.gated
             else ""
         )
+        rt_ok, rt_reason = stt_registry.runtime_available(spec)
+        if not rt_ok:
+            extra += "\n\n" + t("Uyarı: {reason}. Ağırlıklar indirilebilir ancak çalıştırmak için çalışma zamanı paketi gerekir.", reason=rt_reason)
         answer = QMessageBox.question(
             self,
             t("{label} indirilsin mi?", label=spec.label),
@@ -2237,9 +2278,12 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        widgets["progress"].setRange(0, 0)
         widgets["progress"].setValue(0)
         widgets["progress"].setVisible(True)
         widgets["install"].setEnabled(False)
+        if "cancel" in widgets:
+            widgets["cancel"].setVisible(True)
         widgets["status"].setText(t("İndiriliyor…"))
         widgets["status"].set_tone("info")
         self.btn_model_cancel.setVisible(True)
@@ -2255,20 +2299,23 @@ class MainWindow(QMainWindow):
         self._model_worker = worker
         worker.start()
 
-    def _on_stt_model_progress(self, done: int, total: int, speed: float, remaining: float) -> None:
+    def _on_stt_model_progress(self, done, total, speed: float, remaining: float) -> None:
+        done_i = int(done or 0)
+        total_i = int(total or 0)
         for widgets in getattr(self, "_stt_model_cards", {}).values():
             prog = widgets.get("progress")
             if prog is not None and prog.isVisible():
-                if total > 0:
+                if total_i > 0:
                     prog.setRange(0, 100)
-                    prog.setValue(int(done * 100 / total))
-                    widgets["status"].setText(f"%{done * 100 / total:.0f}")
+                    pct = min(100, int(done_i * 100 / total_i))
+                    prog.setValue(pct)
+                    widgets["status"].setText(f"%{pct}")
                 else:
                     prog.setRange(0, 0)
                     widgets["status"].setText(t("İndiriliyor…"))
                 break
-        if total > 0:
-            text = t("İndiriliyor: {done} / {total}", done=format_bytes(done), total=format_bytes(total))
+        if total_i > 0:
+            text = t("İndiriliyor: {done} / {total}", done=format_bytes(done_i), total=format_bytes(total_i))
             if speed > 0:
                 text += t(" · {speed}/sn", speed=format_bytes(int(speed)))
             if remaining:
@@ -2281,6 +2328,8 @@ class MainWindow(QMainWindow):
         if "progress" in widgets:
             widgets["progress"].setVisible(False)
             widgets["progress"].setRange(0, 100)
+        if "cancel" in widgets:
+            widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("{label} kuruldu.", label=stt_registry.spec(key).label))
 
@@ -2289,6 +2338,8 @@ class MainWindow(QMainWindow):
         widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
         if "progress" in widgets:
             widgets["progress"].setVisible(False)
+        if "cancel" in widgets:
+            widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme tamamlanamadı."))
         self._show_error(t("İndirme hatası"), message)
@@ -2298,6 +2349,8 @@ class MainWindow(QMainWindow):
         widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
         if "progress" in widgets:
             widgets["progress"].setVisible(False)
+        if "cancel" in widgets:
+            widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
 
@@ -2671,9 +2724,12 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        widgets["progress"].setRange(0, 0)
         widgets["progress"].setValue(0)
         widgets["progress"].setVisible(True)
         widgets["action"].setEnabled(False)
+        if "cancel" in widgets:
+            widgets["cancel"].setVisible(True)
         widgets["status"].setText(t("İndiriliyor…"))
         widgets["status"].set_tone("info")
         self.btn_model_cancel.setVisible(True)
@@ -2689,20 +2745,24 @@ class MainWindow(QMainWindow):
         self._model_worker = worker
         worker.start()
 
-    def _on_model_progress(self, done: int, total: int, speed: float, remaining: float) -> None:
+    def _on_model_progress(self, done, total, speed: float, remaining: float) -> None:
         if not hasattr(self, "_model_cards"):
             return
+        done_i = int(done or 0)
+        total_i = int(total or 0)
         for widgets in self._model_cards.values():
             if widgets["progress"].isVisible():
-                if total > 0:
+                if total_i > 0:
                     widgets["progress"].setRange(0, 100)
-                    widgets["progress"].setValue(int(done * 100 / total))
+                    pct = min(100, int(done_i * 100 / total_i))
+                    widgets["progress"].setValue(pct)
+                    widgets["status"].setText(f"%{pct}")
                 else:
                     widgets["progress"].setRange(0, 0)  # belirsiz
-                widgets["status"].setText(f"%{done * 100 / total:.0f}" if total else t("İndiriliyor…"))
+                    widgets["status"].setText(t("İndiriliyor…"))
                 break
-        if total > 0:
-            text = t("İndiriliyor: {done} / {total}", done=format_bytes(done), total=format_bytes(total))
+        if total_i > 0:
+            text = t("İndiriliyor: {done} / {total}", done=format_bytes(done_i), total=format_bytes(total_i))
             if speed > 0:
                 text += t(" · {speed}/sn", speed=format_bytes(int(speed)))
             if remaining:
@@ -2718,6 +2778,8 @@ class MainWindow(QMainWindow):
         if widgets:
             widgets["progress"].setVisible(False)
             widgets["progress"].setRange(0, 100)
+            if "cancel" in widgets:
+                widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         from app import engines as engine_registry
 
@@ -2728,6 +2790,8 @@ class MainWindow(QMainWindow):
         widgets = self._model_cards.get(engine, {})
         if widgets:
             widgets["progress"].setVisible(False)
+            if "cancel" in widgets:
+                widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme tamamlanamadı."))
         self._show_error(t("İndirme hatası"), message)
@@ -2737,6 +2801,8 @@ class MainWindow(QMainWindow):
         widgets = self._model_cards.get(engine, {})
         if widgets:
             widgets["progress"].setVisible(False)
+            if "cancel" in widgets:
+                widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
 
@@ -3552,6 +3618,9 @@ class MainWindow(QMainWindow):
         self.status_label.setText(t("Ayarlar kaydedildi."))
         if hasattr(self, "save_banner") and self.save_banner is not None:
             self.save_banner.show_saved(t("Ayarlar kaydedildi"))
+        from app.ui_sounds import play_ui_sound
+
+        play_ui_sound("save")
 
     def _set_option(self, key: str, value) -> None:
         """Tek bir ayarı kaydet (ortak masaüstü seçenekleri için)."""
@@ -3679,16 +3748,9 @@ class MainWindow(QMainWindow):
                 )
             except (AttributeError, RuntimeError):
                 log.debug("Tepsi bildirimi gösterilemedi", exc_info=True)
-        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
-            import sys
+        from app.ui_sounds import play_ui_sound
 
-            if sys.platform == "win32":
-                try:
-                    import winsound
-
-                    winsound.MessageBeep(winsound.MB_ICONASTERISK)
-                except Exception:
-                    log.debug("Tepsi bildirim sesi çalınamadı", exc_info=True)
+        play_ui_sound("tray")
 
     def _should_minimize_to_tray(self) -> bool:
         """Kapatma olayında pencereyi gizlemeli miyiz?

@@ -179,7 +179,9 @@ class ModelInstallWorker(QThread):
     korur, yeniden başlatıldığında kaldığı yerden devam eder.
     """
 
-    progress = pyqtSignal(int, int, float, float)   # done, total, speed, remaining
+    # Use Python object for byte counts so >2.14 GB models (e.g. Parakeet, Chatterbox, VoxCPM2)
+    # never trigger PyQt6 32-bit C++ int OverflowError!
+    progress = pyqtSignal(object, object, float, float)   # done, total, speed, remaining
     message = pyqtSignal(str)
     ok = pyqtSignal(str, str)                       # engine, details
     failed = pyqtSignal(str, str)                   # motor, hata
@@ -332,7 +334,7 @@ class UpdateWorker(QThread):
 
     checked = pyqtSignal(object)        # UpdateInfo or None (already current)
     failed = pyqtSignal(str)
-    progress = pyqtSignal(int, int, float)  # inen bayt, toplam bayt, bayt/sn
+    progress = pyqtSignal(object, object, float)  # inen bayt, toplam bayt, bayt/sn
     phase = pyqtSignal(str)             # "verify" (summary verification)
     installed = pyqtSignal(str, str)    # version, downloaded file path
 
@@ -460,7 +462,8 @@ class TranscribeWorker(QThread):
 class SttModelInstallWorker(QThread):
     """Download one STT model in the background with progress and cancel support."""
 
-    progress = pyqtSignal(int, int, float, float)   # done, total, speed, remaining
+    # Use Python object for byte counts to avoid 32-bit int OverflowError on >2.14 GB STT models.
+    progress = pyqtSignal(object, object, float, float)   # done, total, speed, remaining
     message = pyqtSignal(str)
     ok = pyqtSignal(str, str)                       # engine, details
     failed = pyqtSignal(str, str)                   # engine, error
@@ -518,13 +521,14 @@ class SttModelInstallWorker(QThread):
 
 
 class ModelScanWorker(QThread):
-    """Scan local folders for existing Voxora Studio models off the UI thread."""
+    """Scan all selected PC drives or folders for existing Voxora Studio models."""
 
-    progress = pyqtSignal(str)
+    progress = pyqtSignal(int, str)  # scanned folder count, current path
+    found_one = pyqtSignal(object)   # DiscoveredModel emitted live as soon as found
     finished_ok = pyqtSignal(list)
     failed = pyqtSignal(str)
 
-    def __init__(self, roots: list[Path] | None = None, *, max_depth: int = 6, parent=None):
+    def __init__(self, roots: list[Path] | None = None, *, max_depth: int = 16, parent=None):
         super().__init__(parent)
         self._roots = list(roots) if roots is not None else None
         self._max_depth = max_depth
@@ -545,6 +549,7 @@ class ModelScanWorker(QThread):
                 max_depth=self._max_depth,
                 should_stop=self._cancel.should_stop,
                 on_progress=self._on_progress,
+                on_found=self._on_found,
             )
         except Exception as exc:
             log.exception("Model arama hatası")
@@ -552,9 +557,13 @@ class ModelScanWorker(QThread):
             return
         self.finished_ok.emit(results)
 
-    def _on_progress(self, path_text: str) -> None:
+    def _on_progress(self, count: int, path_text: str) -> None:
         if not self._cancel.is_cancelled():
-            self.progress.emit(path_text)
+            self.progress.emit(int(count), str(path_text))
+
+    def _on_found(self, entry) -> None:
+        if not self._cancel.is_cancelled():
+            self.found_one.emit(entry)
 
 
 class MediaToolWorker(QThread):

@@ -8120,3 +8120,246 @@ for _tbl_name, _entries in _TOOLS_STUDIO_TRANSLATIONS.items():
         globals()[_tbl_name].update(_base)
     else:
         globals()[_tbl_name].update(_entries)
+
+
+_WHOLE_PC_SCAN_TRANSLATIONS = {
+    "EN5": {
+        "Tüm disklerdeki mevcut modelleri (farklı klasör adları dahil) otomatik bulup bağlar.": "Automatically finds and links existing models across all drives (including renamed folders).",
+        "Taranacak diskler:": "Drives to scan:",
+        "Çıkarılabilir": "Removable",
+        "Tüm Bilgisayarı Tara": "Scan Whole PC",
+        "Özel Klasör Seç": "Choose Custom Folder",
+        "Önce yapay zekâ ve önbellek klasörleri, ardından seçili tüm diskler paralel taranır. Bulunanlar anında listelenir.": "Scans AI and cache folders first, then sweeps all selected drives in parallel. Matches appear live.",
+        "En az bir disk seçin.": "Select at least one drive.",
+        "{count} klasör tarandı · {path}": "{count} folders scanned · {path}",
+    },
+    "DE5": {
+        "Tüm disklerdeki mevcut modelleri (farklı klasör adları dahil) otomatik bulup bağlar.": "Findet und verknüpft vorhandene Modelle automatisch auf allen Laufwerken (inkl. umbenannter Ordner).",
+        "Taranacak diskler:": "Zu scannende Laufwerke:",
+        "Çıkarılabilir": "Wechselmedium",
+        "Tüm Bilgisayarı Tara": "Gesamten PC scannen",
+        "Özel Klasör Seç": "Ordner wählen",
+        "En az bir disk seçin.": "Wählen Sie mindestens ein Laufwerk aus.",
+        "{count} klasör tarandı · {path}": "{count} Ordner gescannt · {path}",
+    },
+    "ES5": {
+        "Taranacak diskler:": "Unidades a escanear:",
+        "Çıkarılabilir": "Extraíble",
+        "Tüm Bilgisayarı Tara": "Escanear todo el PC",
+        "Özel Klasör Seç": "Elegir carpeta",
+        "En az bir disk seçin.": "Selecciona al menos una unidad.",
+        "{count} klasör tarandı · {path}": "{count} carpetas escaneadas · {path}",
+    },
+    "FR5": {
+        "Taranacak diskler:": "Disques à analyser :",
+        "Çıkarılabilir": "Amovible",
+        "Tüm Bilgisayarı Tara": "Analyser tout le PC",
+        "Özel Klasör Seç": "Choisir un dossier",
+        "En az bir disk seçin.": "Sélectionnez au moins un disque.",
+        "{count} klasör tarandı · {path}": "{count} dossiers analysés · {path}",
+    },
+    "IT5": {
+        "Taranacak diskler:": "Unità da scansionare:",
+        "Çıkarılabilir": "Rimovibile",
+        "Tüm Bilgisayarı Tara": "Scansiona tutto il PC",
+        "Özel Klasör Seç": "Scegli cartella",
+        "En az bir disk seçin.": "Seleziona almeno un'unità.",
+        "{count} klasör tarandı · {path}": "{count} cartelle scansionate · {path}",
+    },
+    "PB5": {
+        "Taranacak diskler:": "Unidades para verificar:",
+        "Çıkarılabilir": "Removível",
+        "Tüm Bilgisayarı Tara": "Verificar todo o PC",
+        "Özel Klasör Seç": "Escolher pasta",
+        "En az bir disk seçin.": "Selecione pelo menos uma unidade.",
+        "{count} klasör tarandı · {path}": "{count} pastas verificadas · {path}",
+    },
+    "RU5": {
+        "Taranacak diskler:": "Диски для сканирования:",
+        "Çıkarılabilir": "Съёмный",
+        "Tüm Bilgisayarı Tara": "Сканировать весь ПК",
+        "Özel Klasör Seç": "Выбрать папку",
+        "En az bir disk seçin.": "Выберите хотя бы один диск.",
+        "{count} klasör tarandı · {path}": "Просканировано папок: {count} · {path}",
+    },
+    "PL5": {
+        "Taranacak diskler:": "Dyski do skanowania:",
+        "Çıkarılabilir": "Wymienny",
+        "Tüm Bilgisayarı Tara": "Skanuj cały komputer",
+        "Özel Klasör Seç": "Wybierz folder",
+        "En az bir disk seçin.": "Wybierz co najmniej jeden dysk.",
+        "{count} klasör tarandı · {path}": "Przeskanowano folderów: {count} · {path}",
+    },
+    "NL5": {
+        "Taranacak diskler:": "Te scannen schijven:",
+        "Çıkarılabilir": "Verwisselbaar",
+        "Tüm Bilgisayarı Tara": "Hele pc scannen",
+        "Özel Klasör Seç": "Map kiezen",
+        "En az bir disk seçin.": "Selecteer ten minste één schijf.",
+        "{count} klasör tarandı · {path}": "{count} mappen gescand · {path}",
+    },
+    "ZH5": {
+        "Taranacak diskler:": "要扫描的磁盘：",
+        "Çıkarılabilir": "可移动",
+        "Tüm Bilgisayarı Tara": "扫描整台电脑",
+        "Özel Klasör Seç": "选择自定义文件夹",
+        "En az bir disk seçin.": "请至少选择一个磁盘。",
+        "{count} klasör tarandı · {path}": "已扫描 {count} 个文件夹 · {path}",
+    },
+    "JA5": {
+        "Taranacak diskler:": "スキャンするドライブ：",
+        "Çıkarılabilir": "リムーバブル",
+        "Tüm Bilgisayarı Tara": "PC全体をスキャン",
+        "Özel Klasör Seç": "フォルダーを指定",
+        "En az bir disk seçin.": "少なくとも1つのドライブを選択してください。",
+        "{count} klasör tarandı · {path}": "{count} フォルダーをスキャン済み · {path}",
+    },
+    "KO5": {
+        "Taranacak diskler:": "검색할 드라이브:",
+        "Çıkarılabilir": "이동식",
+        "Tüm Bilgisayarı Tara": "전체 PC 검색",
+        "Özel Klasör Seç": "폴더 직접 선택",
+        "En az bir disk seçin.": "최소 하나의 드라이브를 선택하세요.",
+        "{count} klasör tarandı · {path}": "{count}개 폴더 검색됨 · {path}",
+    },
+}
+for _tbl_name, _entries in _WHOLE_PC_SCAN_TRANSLATIONS.items():
+    if _tbl_name != "EN5":
+        _base = dict(_WHOLE_PC_SCAN_TRANSLATIONS["EN5"])
+        _base.update(_entries)
+        globals()[_tbl_name].update(_base)
+    else:
+        globals()[_tbl_name].update(_entries)
+
+
+_DOWNLOAD_AND_RUNTIME_TRANSLATIONS = {
+    "EN5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Runtime package not installed: {pkg}",
+        "Uyarı: {reason}. Ağırlıklar indirilebilir ancak çalıştırmak için çalışma zamanı paketi gerekir.": "Warning: {reason}. Weights can be downloaded, but the runtime package is required to run this model.",
+    },
+    "DE5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Laufzeitpaket nicht installiert: {pkg}",
+        "Uyarı: {reason}. Ağırlıklar indirilebilir ancak çalıştırmak için çalışma zamanı paketi gerekir.": "Warnung: {reason}. Gewichte können heruntergeladen werden, zur Ausführung wird das Laufzeitpaket benötigt.",
+    },
+    "ES5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Paquete de entorno de ejecución no instalado: {pkg}",
+    },
+    "FR5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Paquet d'exécution non installé : {pkg}",
+    },
+    "IT5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Pacchetto runtime non installato: {pkg}",
+    },
+    "PB5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Pacote de tempo de execução não instalado: {pkg}",
+    },
+    "RU5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Пакет среды выполнения не установлен: {pkg}",
+    },
+    "PL5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Pakiet środowiska uruchomieniowego nie jest zainstalowany: {pkg}",
+    },
+    "NL5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "Runtime-pakket niet geïnstalleerd: {pkg}",
+    },
+    "ZH5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "未安装运行时包：{pkg}",
+    },
+    "JA5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "ランタイムパッケージがインストールされていません：{pkg}",
+    },
+    "KO5": {
+        "Çalışma zamanı paketi kurulu değil: {pkg}": "런타임 패키지가 설치되지 않았습니다: {pkg}",
+    },
+}
+for _tbl_name, _entries in _DOWNLOAD_AND_RUNTIME_TRANSLATIONS.items():
+    if _tbl_name != "EN5":
+        _base = dict(_DOWNLOAD_AND_RUNTIME_TRANSLATIONS["EN5"])
+        _base.update(_entries)
+        globals()[_tbl_name].update(_base)
+    else:
+        globals()[_tbl_name].update(_entries)
+
+
+_VIDEO_GROUP_TRANSLATIONS = {
+    "EN5": {"VİDEO": "VIDEO"},
+    "DE5": {"VİDEO": "VIDEO"},
+    "ES5": {"VİDEO": "VÍDEO"},
+    "FR5": {"VİDEO": "VIDÉO"},
+    "IT5": {"VİDEO": "VIDEO"},
+    "PB5": {"VİDEO": "VÍDEO"},
+    "RU5": {"VİDEO": "ВИДЕО"},
+    "PL5": {"VİDEO": "WIDEO"},
+    "NL5": {"VİDEO": "VIDEO"},
+    "ZH5": {"VİDEO": "视频"},
+    "JA5": {"VİDEO": "動画"},
+    "KO5": {"VİDEO": "비디오"},
+}
+for _tbl_name, _entries in _VIDEO_GROUP_TRANSLATIONS.items():
+    globals()[_tbl_name].update(_entries)
+
+
+_SHERPA_ONNX_STT_TRANSLATIONS = {
+    "EN5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 languages (TR+EN); runs offline on CPU via INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 languages (excluding Turkish); runs offline on CPU via INT8 ONNX.",
+    },
+    "DE5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 Sprachen (TR+EN); läuft offline auf der CPU per INT8-ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 Sprachen (ohne Türkisch); läuft offline auf der CPU per INT8-ONNX.",
+    },
+    "ES5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 idiomas (TR+EN); funciona sin conexión en CPU mediante INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 idiomas (sin turco); funciona sin conexión en CPU mediante INT8 ONNX.",
+    },
+    "FR5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 langues (TR+EN) ; fonctionne hors ligne sur CPU via INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 langues (hors turc) ; fonctionne hors ligne sur CPU via INT8 ONNX.",
+    },
+    "IT5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 lingue (TR+EN); funziona offline su CPU tramite INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 lingue (escluso il turco); funziona offline su CPU tramite INT8 ONNX.",
+    },
+    "PB5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 idiomas (TR+EN); funciona offline na CPU via INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 idiomas (exceto turco); funciona offline na CPU via INT8 ONNX.",
+    },
+    "RU5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 языков (TR+EN); работает офлайн на CPU через INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 языков (кроме турецкого); работает офлайн на CPU через INT8 ONNX.",
+    },
+    "PL5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 języków (TR+EN); działa offline na CPU przez INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 języków (bez tureckiego); działa offline na CPU przez INT8 ONNX.",
+    },
+    "NL5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 talen (TR+EN); werkt offline op CPU via INT8 ONNX.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 talen (zonder Turks); werkt offline op CPU via INT8 ONNX.",
+    },
+    "ZH5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 种语言（含土/英）；通过 INT8 ONNX 在 CPU 上离线运行。",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 种语言（不含土耳其语）；通过 INT8 ONNX 在 CPU 上离线运行。",
+    },
+    "JA5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30 言語（TR+EN）；INT8 ONNX により CPU 上でオフライン動作します。",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14 言語（トルコ語を除く）；INT8 ONNX により CPU 上でオフライン動作します。",
+    },
+    "KO5": {
+        "CPU / ONNX": "CPU / ONNX",
+        "30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "30개 언어(TR+EN); INT8 ONNX로 CPU에서 오프라인 실행됩니다.",
+        "14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.": "14개 언어(터키어 제외); INT8 ONNX로 CPU에서 오프라인 실행됩니다.",
+    },
+}
+for _tbl_name, _entries in _SHERPA_ONNX_STT_TRANSLATIONS.items():
+    globals()[_tbl_name].update(_entries)

@@ -50,7 +50,7 @@ class SttModelManagerTests(unittest.TestCase):
                 model_manager.remove_stt_engine("balbal_v2")
                 self.assertFalse(model_manager.stt_state_for("balbal_v2").installed)
 
-    def test_gated_cohere_state_mentions_hf_token(self):
+    def test_cohere_state_is_ungated_and_cpu_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with (
@@ -58,7 +58,10 @@ class SttModelManagerTests(unittest.TestCase):
                 patch("app.paths.package_root", return_value=root),
             ):
                 st = model_manager.stt_state_for("cohere_transcribe")
-                self.assertIn("HF_TOKEN", st.detail)
+                self.assertFalse(st.installed)
+                self.assertNotIn("HF_TOKEN", st.detail)
+                self.assertNotIn("kurulu değil", st.detail)
+                self.assertIn("ONNX", st.detail)
 
 
 class MicRecorderTests(unittest.TestCase):

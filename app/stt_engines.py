@@ -77,7 +77,7 @@ STT_ENGINES: dict[str, SttEngineSpec] = {
         timestamp_label="Yok",
         runtime="onnx",
         repo_id="erayyapagci/balbal-v2",
-        model_size_mb=55,
+        model_size_mb=186,
         runtime_size_mb=0,
         requires_cuda=False,
         cpu_ok=True,
@@ -98,7 +98,7 @@ STT_ENGINES: dict[str, SttEngineSpec] = {
         timestamp_label="Yok",
         runtime="onnx",
         repo_id="erayyapagci/balbal-v2-manas",
-        model_size_mb=353,
+        model_size_mb=352,
         runtime_size_mb=0,
         requires_cuda=False,
         cpu_ok=True,
@@ -139,8 +139,8 @@ STT_ENGINES: dict[str, SttEngineSpec] = {
         timestamps=True,
         timestamp_label="Var",
         runtime="sherpa_onnx",
-        repo_id="nvidia/parakeet-tdt-0.6b-v2",
-        model_size_mb=650,
+        repo_id="csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+        model_size_mb=629,
         runtime_size_mb=0,
         requires_cuda=False,
         cpu_ok=True,
@@ -160,8 +160,8 @@ STT_ENGINES: dict[str, SttEngineSpec] = {
         timestamps=True,
         timestamp_label="Var",
         runtime="sherpa_onnx",
-        repo_id="nvidia/parakeet-tdt-0.6b-v3",
-        model_size_mb=650,
+        repo_id="csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        model_size_mb=640,
         runtime_size_mb=0,
         requires_cuda=False,
         cpu_ok=True,
@@ -175,42 +175,42 @@ STT_ENGINES: dict[str, SttEngineSpec] = {
         label="Qwen3-ASR 1.7B",
         languages=_QWEN_30,
         lang_badge="30 Dil (TR+EN)",
-        hardware_badge="CUDA",
+        hardware_badge="CPU / ONNX",
         quality_badge="%6.15 EN / %6.52 TR",
-        speed_badge="836× GPU",
+        speed_badge="CPU / ONNX",
         timestamps=True,
         timestamp_label="Var (Hizalama)",
-        runtime="qwen_asr",
-        repo_id="Qwen/Qwen3-ASR-1.7B",
-        model_size_mb=3400,
+        runtime="sherpa_onnx",
+        repo_id="ilmina/qwen3-asr-1.7b-sherpa-onnx",
+        model_size_mb=2293,
         runtime_size_mb=0,
-        requires_cuda=True,
-        cpu_ok=False,
+        requires_cuda=False,
+        cpu_ok=True,
         gated=False,
         license="Apache-2.0",
         order=5,
-        notice="Yalnız NVIDIA CUDA; İngilizce'de açık ağırlık zirvesinde.",
+        notice="30 dil (TR+EN); INT8 ONNX ile CPU'da çevrimdışı çalışır.",
     ),
     "cohere_transcribe": SttEngineSpec(
         key="cohere_transcribe",
         label="Cohere Transcribe 03-2026",
         languages=_COHERE_14,
         lang_badge="14 Dil (EN)",
-        hardware_badge="GPU / ONNX",
+        hardware_badge="CPU / ONNX",
         quality_badge="%6.72 EN",
         speed_badge="924× GPU",
         timestamps=True,
         timestamp_label="Var (10 ms)",
         runtime="sherpa_onnx",
-        repo_id="CohereLabs/cohere-transcribe-03-2026",
-        model_size_mb=2400,
+        repo_id="csukuangfj2/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01",
+        model_size_mb=2754,
         runtime_size_mb=0,
         requires_cuda=False,
         cpu_ok=True,
-        gated=True,
+        gated=False,
         license="Apache-2.0*",
         order=6,
-        notice="Hugging Face hesap onayı (gated token) gerektirir; Türkçe hariç 14 dil.",
+        notice="14 dil (Türkçe hariç); INT8 ONNX ile CPU'da çevrimdışı çalışır.",
     ),
 }
 
@@ -249,6 +249,26 @@ def availability(
               "{free:.1f} GB boş.", needed=needed_gb, free=disk_free_gb),
         )
     return (True, "")
+
+
+_RUNTIME_MODULES: dict[str, str] = {
+    "onnx": "onnxruntime",
+    "whisper_cpp": "faster_whisper",
+    "sherpa_onnx": "sherpa_onnx",
+    "qwen_asr": "qwen_asr",
+}
+
+
+def runtime_available(spec_: SttEngineSpec) -> tuple[bool, str]:
+    """Check whether the Python runtime needed to execute this STT model is installed."""
+    import importlib.util
+
+    module = _RUNTIME_MODULES.get(spec_.runtime, "")
+    if not module:
+        return True, ""
+    if importlib.util.find_spec(module) is not None:
+        return True, ""
+    return False, t("Çalışma zamanı paketi kurulu değil: {pkg}", pkg=module)
 
 
 def matches_language_filter(spec_: SttEngineSpec, lang_filter: str) -> bool:

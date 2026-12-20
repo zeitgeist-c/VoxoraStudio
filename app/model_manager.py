@@ -410,18 +410,21 @@ def stt_state_for(engine: str) -> EngineState:
     pin = _stt_pin_for(spec.key)
     repo_id = str(pin.get("repo_id") or spec.repo_id or "")
     ready = _stt_weights_ready(spec.key)
+    rt_ok, rt_reason = stt_registry.runtime_available(spec)
     detail = spec.notice
+    if not rt_ok:
+        detail = (f"{rt_reason} — " + (spec.notice or "")).strip(" —")
     if spec.gated and not ready:
         detail = (
             "Hugging Face hesap onayı (HF_TOKEN) gerektirir. "
-            + (spec.notice or "")
+            + (detail or "")
         ).strip()
     ext_path = linked_path("stt", spec.key)
     return EngineState(
         engine=spec.key,
         label=spec.label,
         bundled=False,
-        runtime_ok=ready,
+        runtime_ok=rt_ok and ready,
         weights_ok=ready,
         size_label=spec.size_label(),
         download_available=bool(repo_id),
