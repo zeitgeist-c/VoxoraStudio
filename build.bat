@@ -56,7 +56,7 @@ if not defined VOXORA_NONINTERACTIVE pause
 exit /b 1
 :ffmpeg_pin_ok
 
-echo [1/7] Verifying required imports...
+echo [1/6] Verifying required imports...
 REM EMA-ONNX + CPU/CUDA STT build: torch/chatterbox/torchaudio NEVER ENTER the package.
 REM Downloadable TTS engines (.vxp) bring their own libraries.
 "%PYEXE%" -c "import PyQt6, sounddevice, soundfile, pydub, send2trash, numpy, onnxruntime, faster_whisper, sherpa_onnx, PyInstaller, normalizer_tr; print('[OK] All imports fine (no torch, EMA ONNX + STT)')"
@@ -67,7 +67,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/7] Starting the PyInstaller build...
+echo [2/6] Starting the PyInstaller build...
 echo NOTE: this takes ~10-20 minutes.
 echo.
 
@@ -152,7 +152,7 @@ if exist "dist\%PACKAGE_STEM%\_internal\logs" rmdir /s /q "dist\%PACKAGE_STEM%\_
 if exist "dist\%PACKAGE_STEM%\_internal\outputs" rmdir /s /q "dist\%PACKAGE_STEM%\_internal\outputs"
 
 echo.
-echo [4/7] Compiling the setup file (Inno Setup)...
+echo [4/6] Compiling the setup file (Inno Setup)...
 if not exist "%ISCC%" (
     echo [ERROR] Inno Setup not found. Install: winget install JRSoftware.InnoSetup
     if not defined VOXORA_NONINTERACTIVE pause
@@ -167,7 +167,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo [5/7] Building portable ZIP package...
+echo [5/6] Building portable ZIP package...
 "%PYEXE%" scripts\make_portable_zip.py --version "%APP_VERSION%" --source "dist\%PACKAGE_STEM%" --output "release\VoxoraStudio-%APP_VERSION%-portable.zip"
 if errorlevel 1 (
     echo [ERROR] Portable ZIP build failed.
@@ -176,12 +176,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo [6/7] Checksum and size...
+echo [6/6] Checksum and size...
 "%PYEXE%" -c "import hashlib,pathlib; p=pathlib.Path(r'release\VoxoraStudio-%APP_VERSION%.exe'); h=hashlib.sha256(p.read_bytes()).hexdigest(); s=p.with_name(p.name+'.sha256'); s.write_text(f'{h}  {p.name}\n', encoding='utf-8'); print(f'{p}  {p.stat().st_size/1048576:.1f} MB'); print('SHA256', h)"
-
-echo.
-echo [7/7] Delta update package (diff against the previous version, if any)...
-"%PYEXE%" scripts\make_delta_candidates.py "%APP_VERSION%"
 
 echo.
 echo ============================================================

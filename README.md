@@ -102,23 +102,63 @@ Deleting moves files to the Recycle Bin rather than destroying them. Each entry 
 
 ### 3. Tools
 
-![Tools](./docs/screenshots/03-tools.png)
+A grouped **Tools Studio** running entirely offline through the bundled `ffmpeg.exe` / `ffprobe.exe` — no uploads, no extra Python dependencies, and nothing leaves your machine. Drop files onto any panel's drop zone, adjust options, and click the action button in the top right. For tools 1–7, finished audio outputs also expose **Play** and **Show in Folder** right in the Results bar (and **Send to STT** on Video → Audio).
 
-A grouped **Tools Studio** running entirely offline through the bundled `ffmpeg.exe` / `ffprobe.exe` — no upload, no extra Python dependencies.
+| Group | Tool | Supported inputs | Output formats |
+|---|---|---|---|
+| **Conversion** | Compress (Opus) | `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`, `.m4a`, `.aac`, `.wma` | Opus (32 / 48 / 64 / 96 kbps) |
+| **Conversion** | Video → Audio | `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.m4v`, `.ts` | MP3, WAV, Opus, FLAC |
+| **Conversion** | Convert Format | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | MP3, WAV, Opus, FLAC, M4A |
+| **Edit & Enhance** | Trim & Split | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Edit & Enhance** | Merge | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Edit & Enhance** | Enhance Audio | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Edit & Enhance** | Speed & Tempo | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | MP3, WAV, Opus, FLAC |
+| **Video** | Dubbing & Subtitles | `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.m4v`, `.ts` (+ optional audio / `.srt` / `.vtt`) | MP4 or MKV (`_muxed`) |
 
-| Group | Tool | What it does |
-|---|---|---|
-| **Conversion** | Compress (Opus) | shrink WAV, MP3, FLAC or OGG to Opus at selectable bitrates (`Normal 48 kbps` and up) |
-| **Conversion** | Video → Audio | extract audio tracks from MP4, MKV, MOV, WebM, AVI, M4V or TS |
-| **Conversion** | Convert Format | convert between WAV, MP3, Opus, FLAC and M4A |
-| **Edit & Enhance** | Trim & Split | cut a start/end range or split into equal segments |
-| **Edit & Enhance** | Merge | concatenate multiple audio files in order |
-| **Edit & Enhance** | Enhance Audio | clean up and normalize speech levels |
-| **Edit & Enhance** | Speed & Tempo | adjust playback tempo without pitch distortion |
-| **Video & System** | Dubbing & Subtitles | mux audio and/or `.srt` / `.vtt` subtitles into a video |
-| **Video & System** | System Info | engine availability, device, and hardware facts checked before enabling an engine |
+---
 
-Drag files onto any panel's drop zone, tweak settings, run the action, and inspect the result without leaving the window.
+#### Conversion
+
+**Compress (Opus)** — shrink large voice recordings and archive files to compact speech-friendly Opus files in batches. Choose one of four bitrate presets: `Low (32 kbps)`, `Normal (48 kbps, default)`, `High (64 kbps)`, or `Very High (96 kbps)`.
+
+![Compress (Opus)](./docs/screenshots/03-tools.png)
+
+**Video → Audio** — extract audio tracks from video files (`MP4`, `MKV`, `MOV`, `WebM`, `AVI`, `M4V`, `TS`) in batches. Pick output format (`MP3`, `WAV`, `Opus`, `FLAC`), sample rate (`16 kHz (STT)`, `44.1 kHz`, `48 kHz`), channels (`Mono` / `Stereo`), and optional output folder. Tick **Send first extracted audio to STT when done** to jump straight into transcription.
+
+![Video → Audio](./docs/screenshots/03-tools-video-to-audio.png)
+
+**Convert Format** — batch-convert audio between `MP3`, `WAV`, `Opus`, `FLAC`, and `M4A`. Configure sample rate (`16 kHz (STT)`, `44.1 kHz`, `48 kHz`), channels (`Mono` / `Stereo`), bitrate (`64k` to `320k`, default `192k`), and destination folder (or keep it next to the source file).
+
+![Convert Format](./docs/screenshots/03-tools-convert.png)
+
+#### Edit & Enhance
+
+**Trim & Split** — work in two modes on a single audio file:
+- **Trim range:** cut an exact `[start, end]` second window. Includes a one-click **15 s Cloning Clip** preset (`0.0 s → 15.0 s`) tailored for voice-cloning reference samples.
+- **Split into parts:** slice a long recording into equal-length segments (`5–3600 s`, default `300 s`) saved as `<name>_part_000`, `001`, …
+
+![Trim & Split](./docs/screenshots/03-tools-trim-split.png)
+
+**Merge** — concatenate two or more audio files in exact list order; reorder items with **Up** / **Down**. Mixed formats and sample rates are normalized automatically (`48 kHz`), and you can insert a configurable silence gap (`0.0–5.0 s`, default `0.3 s`) between tracks.
+
+![Merge](./docs/screenshots/03-tools-merge.png)
+
+**Enhance Audio** — apply any combination of three FFmpeg speech-cleanup filters in one batch pass:
+- **Normalize Loudness (EBU R128):** targets `-16 LUFS` (`TP -1.5 dB`, `LRA 11`) for consistent speaking volume.
+- **Reduce Background Noises:** `80 Hz` high-pass filter plus FFT noise reduction (`afftdn`).
+- **Trim Long Silences:** removes pauses longer than `0.6 s` below `-42 dB`.
+
+![Enhance Audio](./docs/screenshots/03-tools-enhance.png)
+
+**Speed & Tempo** — speed up or slow down recordings between `0.5×` and `2.0×` using FFmpeg `atempo` chaining without shifting voice pitch. Includes quick preset chips (`0.75×`, `1×`, `1.25×`, `1.5×`, `2×`) plus fine `0.05×` stepping.
+
+![Speed & Tempo](./docs/screenshots/03-tools-speed.png)
+
+#### Video
+
+**Dubbing & Subtitles** — remux a video stream without re-encoding video (`-c:v copy`) to add a new voiceover/dubbing track and/or soft subtitles (`.srt` or `.vtt`). Keep **Replace existing video audio** checked for clean dubbing, or uncheck it to mix the new audio track over the original. Outputs `.mkv` for MKV inputs (`srt` subtitle stream) and `.mp4` for other video containers (`mov_text` subtitle stream).
+
+![Dubbing & Subtitles](./docs/screenshots/03-tools-dubbing-subtitles.png)
 
 ### 4. Models
 
@@ -156,7 +196,7 @@ The **Model folder** footer shows where weights live, how much space they take (
 
 ![Settings](./docs/screenshots/05-settings.png)
 
-Six sections down the left, each with its own panel, and one `Save` button at the top right that persists every change and confirms with a banner.
+Seven sections down the left, each with its own panel, and one `Save` button at the top right that persists every change and confirms with a banner.
 
 **Voice**
 - Engine, preset, language, and the dials: expression, creativity, pause, speed, clarity, repetition reduction.
@@ -173,6 +213,8 @@ Six sections down the left, each with its own panel, and one `Save` button at th
 **Update** — check for updates; the update verifies SHA-256 and replaces the program in place while keeping settings, outputs and models.
 
 **Reset** — return settings to defaults. This resets preferences, not your productions.
+
+**System Info** — engine availability, active device, and hardware facts checked before enabling an engine.
 
 ---
 

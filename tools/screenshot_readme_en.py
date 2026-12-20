@@ -42,6 +42,15 @@ def main():
     out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "screenshots")
     os.makedirs(out, exist_ok=True)
     names = ["01-production", "02-archive", "03-tools", "04-models", "05-settings"]
+    tool_shots = [
+        (1, "03-tools-video-to-audio"),
+        (2, "03-tools-convert"),
+        (3, "03-tools-trim-split"),
+        (4, "03-tools-merge"),
+        (5, "03-tools-enhance"),
+        (6, "03-tools-speed"),
+        (7, "03-tools-dubbing-subtitles"),
+    ]
     win = build_window()
     win.resize(1366, 800)
     win.show()
@@ -53,6 +62,13 @@ def main():
         time.sleep(0.3)
         win.grab().save(os.path.join(out, f"{name}.png"))
         print("saved", name, flush=True)
+    win._switch_page(2, animate=False)
+    for tool_idx, shot_name in tool_shots:
+        win._switch_tool(tool_idx)
+        app.processEvents()
+        time.sleep(0.25)
+        win.grab().save(os.path.join(out, f"{shot_name}.png"))
+        print("saved", shot_name, flush=True)
     win.close()
     win.deleteLater()
     print("done", flush=True)

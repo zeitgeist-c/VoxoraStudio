@@ -102,23 +102,63 @@ Silmek dosyaları yok etmek yerine Geri Dönüşüm Kutusu'na taşır. Her kayı
 
 ### 3. Araçlar
 
-![Araçlar](./docs/screenshots/03-tools.png)
+Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gruplanmış bir **Araçlar Stüdyosu** — yükleme yok, ek Python bağımlılığı yok ve hiçbir dosya makineden çıkmaz. Dosyayı herhangi bir panelin bırakma alanına sürükle, ayarları düzenle ve sağ üstteki eylem düğmesine bas. 1–7. araçlarda biten ses çıktıları için Sonuçlar çubuğunda **Dinle** ve **Klasörde Göster** (Video → Ses aracında ayrıca **STT'ye Gönder**) doğrudan hazırdır.
 
-Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gruplanmış bir **Araçlar Stüdyosu** — yükleme yok, ek Python bağımlılığı yok.
+| Grup | Araç | Desteklenen girdiler | Çıktı biçimleri |
+|---|---|---|---|
+| **Ses Dönüştürme** | Sıkıştır (Opus) | `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`, `.m4a`, `.aac`, `.wma` | Opus (32 / 48 / 64 / 96 kbps) |
+| **Ses Dönüştürme** | Video → Ses | `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.m4v`, `.ts` | MP3, WAV, Opus, FLAC |
+| **Ses Dönüştürme** | Biçim Dönüştür | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | MP3, WAV, Opus, FLAC, M4A |
+| **Düzenleme & Kalite** | Kırp & Böl | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Düzenleme & Kalite** | Birleştir | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Düzenleme & Kalite** | Ses İyileştir | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | WAV, MP3, Opus, FLAC |
+| **Düzenleme & Kalite** | Hız & Tempo | `.wav`, `.mp3`, `.opus`, `.ogg`, `.flac`, `.m4a`, `.aac`, `.wma` | MP3, WAV, Opus, FLAC |
+| **Video** | Dublaj & Altyazı | `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.m4v`, `.ts` (+ isteğe bağlı ses / `.srt` / `.vtt`) | MP4 veya MKV (`_muxed`) |
 
-| Grup | Araç | Ne yapar |
-|---|---|---|
-| **Dönüşüm** | Sıkıştır (Opus) | WAV, MP3, FLAC veya OGG dosyalarını seçilebilir bit hızıyla (`Normal 48 kbps` ve üstü) Opus'a küçültür |
-| **Dönüşüm** | Video → Ses | MP4, MKV, MOV, WebM, AVI, M4V veya TS içinden ses izini çıkarır |
-| **Dönüşüm** | Biçim Dönüştür | WAV, MP3, Opus, FLAC ve M4A arasında dönüştürür |
-| **Düzenle & İyileştir** | Kırp & Böl | başlangıç/bitiş aralığını keser veya eşit parçalara böler |
-| **Düzenle & İyileştir** | Birleştir | birden çok ses dosyasını sırayla birleştirir |
-| **Düzenle & İyileştir** | Sesi İyileştir | konuşma düzeylerini temizler ve dengeler |
-| **Düzenle & İyileştir** | Hız & Tempo | perde bozulmadan oynatma temposunu ayarlar |
-| **Video & Sistem** | Dublaj & Altyazı | videoya ses ve/veya `.srt` / `.vtt` altyazı gömer |
-| **Video & Sistem** | Sistem Bilgisi | motor kullanılabilirliği, aygıt ve motoru açmadan önce denetlenen donanım bilgileri |
+---
 
-Dosyayı herhangi bir panelin bırakma alanına sürükle, ayarları düzenle, işlemi çalıştır ve sonucu pencereden çıkmadan gör.
+#### Ses Dönüştürme
+
+**Sıkıştır (Opus)** — büyük ses kayıtlarını ve arşiv dosyalarını toplu hâlde konuşmaya uygun, küçük Opus dosyalarına dönüştürür. Dört bit hızı hazır ayarı sunar: `Düşük (32 kbps)`, `Normal (48 kbps, varsayılan)`, `Yüksek (64 kbps)` ve `Çok yüksek (96 kbps)`.
+
+![Sıkıştır (Opus)](./docs/screenshots/03-tools.png)
+
+**Video → Ses** — video dosyalarından (`MP4`, `MKV`, `MOV`, `WebM`, `AVI`, `M4V`, `TS`) toplu olarak ses izini çıkarır. Çıktı biçimi (`MP3`, `WAV`, `Opus`, `FLAC`), örnekleme hızı (`16 kHz (STT)`, `44.1 kHz`, `48 kHz`), kanal (`Mono` / `Stereo`) ve isteğe bağlı çıktı klasörü seçilir. **Bitince ilk sesi STT'ye aktar** seçeneğiyle çıkarılan ses doğrudan yazıya döküm ekranına gönderilir.
+
+![Video → Ses](./docs/screenshots/03-tools-video-to-audio.png)
+
+**Biçim Dönüştür** — ses dosyalarını toplu olarak `MP3`, `WAV`, `Opus`, `FLAC` ve `M4A` arasında dönüştürür. Örnekleme hızı (`16 kHz (STT)`, `44.1 kHz`, `48 kHz`), kanal (`Mono` / `Stereo`), bitrate (`64k` – `320k`, varsayılan `192k`) ve hedef klasör ayarlanabilir (boşsa kaynak dosyanın yanına kaydeder).
+
+![Biçim Dönüştür](./docs/screenshots/03-tools-convert.png)
+
+#### Düzenleme & Kalite
+
+**Kırp & Böl** — tek bir ses dosyası üzerinde iki kipte çalışır:
+- **Aralık Kırp:** kesin `[başlangıç, bitiş]` saniye aralığını keser. Ses klonlama referans örnekleri için tek tıkla **15 sn Klonlama Kesiti** (`0.0 sn → 15.0 sn`) hazır ayarını içerir.
+- **Parçalara Böl:** uzun kaydı eşit uzunluklu parçalara (`5–3600 sn`, varsayılan `300 sn`) böler ve `<ad>_part_000`, `001`, … biçiminde kaydeder.
+
+![Kırp & Böl](./docs/screenshots/03-tools-trim-split.png)
+
+**Birleştir** — iki veya daha fazla ses dosyasını listedeki sırayla tek dosyada birleştirir; sıra **Yukarı** / **Aşağı** düğmeleriyle değiştirilir. Farklı biçimler ve örnekleme hızları otomatik eşitlenir (`48 kHz`), parçalar arasına sessizlik boşluğu (`0.0–5.0 sn`, varsayılan `0.3 sn`) eklenebilir.
+
+![Birleştir](./docs/screenshots/03-tools-merge.png)
+
+**Ses İyileştir** — üç FFmpeg konuşma temizleme filtresinden istenen bileşimi toplu olarak uygular:
+- **Seviye Dengele (EBU R128):** tutarlı konuşma düzeyi için `-16 LUFS` (`TP -1.5 dB`, `LRA 11`) hedefler.
+- **Dip Gürültüsü Azalt:** `80 Hz` yüksek geçiren filtre ile FFT gürültü azaltma (`afftdn`) uygular.
+- **Uzun Sessizlikleri Kısalt:** `-42 dB` altındaki `0.6 sn`'den uzun duraklamaları temizler.
+
+![Ses İyileştir](./docs/screenshots/03-tools-enhance.png)
+
+**Hız & Tempo** — FFmpeg `atempo` zinciriyle ses tonu bozulmadan kayıtları `0.5×` – `2.0×` aralığında hızlandırır veya yavaşlatır. Hızlı seçim düğmeleri (`0.75×`, `1×`, `1.25×`, `1.5×`, `2×`) ve `0.05×` hassas adım ayarı bulunur.
+
+![Hız & Tempo](./docs/screenshots/03-tools-speed.png)
+
+#### Video
+
+**Dublaj & Altyazı** — videoyu yeniden kodlamadan (`-c:v copy`) yeni ses izi (dublaj) ve/veya yumuşak altyazı (`.srt` veya `.vtt`) gömer. **Mevcut video sesini değiştir** işaretliyse eski ses yerine yenisi yazılır; kaldırılırsa iki ses izi birbirine karıştırılır. MKV girdilerinde `.mkv` (`srt` altyazı), diğer video kaplarında `.mp4` (`mov_text` altyazı) üretir.
+
+![Dublaj & Altyazı](./docs/screenshots/03-tools-dubbing-subtitles.png)
 
 ### 4. Modeller
 
@@ -156,7 +196,7 @@ Yalnız CUDA'lı motorlar donanıma bağlı: *"Yalnız NVIDIA ekran kartı olan 
 
 ![Ayarlar](./docs/screenshots/05-settings.png)
 
-Solda altı bölüm, her birinin kendi paneli; sağ üstte tüm değişiklikleri kalıcı yazan tek `Kaydet` düğmesi ve onay şeridi var.
+Solda yedi bölüm, her birinin kendi paneli; sağ üstte tüm değişiklikleri kalıcı yazan tek `Kaydet` düğmesi ve onay şeridi var.
 
 **Ses**
 - Motor, hazır ayar, dil ve ayarlar: ifade, yaratıcılık, duraklama, hız, netlik, tekrar azaltma.
@@ -173,6 +213,8 @@ Solda altı bölüm, her birinin kendi paneli; sağ üstte tüm değişiklikleri
 **Güncelleme** — güncelleme denetimi; SHA-256 doğrulanır ve program yerinde değiştirilir, ayarlar, çıktılar ve modeller korunur.
 
 **Sıfırla** — ayarları varsayılana döndürür. Bu tercihleri sıfırlar, üretimlerini değil.
+
+**Sistem Bilgisi** — motor kullanılabilirliği, etkin aygıt ve motoru açmadan önce denetlenen donanım bilgileri.
 
 ---
 
