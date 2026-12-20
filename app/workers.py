@@ -35,7 +35,7 @@ from . import updater
 from .operations import CancelToken, ProgressThrottle
 
 __all__ = ["TqdmProgressBridge", "SynthWorker", "EngineLoader", "CompressWorker",
-           "UpdateWorker", "ModelInstallWorker"]
+           "UpdateWorker", "ModelInstallWorker", "TranscribeWorker", "SttModelInstallWorker"]
 
 log = logging.getLogger(__name__)
 
@@ -401,3 +401,116 @@ class UpdateWorker(QThread):
         self._meter.add(done, now)
         if self._throttle.ready(done, total, now):
             self.progress.emit(done, total, self._meter.rate())
+
+
+class TranscribeWorker(QThread):
+    """Run speech-to-text transcription off the UI thread."""
+
+    status = pyqtSignal(str)
+    finished_ok = pyqtSignal(object)
+    failed = pyqtSignal(str)
+    cancelled = pyqtSignal(str)
+
+    def __init__(
+        self,
+        engine_name: str,
+        audio_path: str,
+        *,
+        language: str | None = None,
+        timestamps: bool = False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._engine_name = engine_name
+        self._audio_path = audio_path
+        self._language = language
+        self._timestamps = bool(timestamps)
+        self._cancel = CancelToken()
+
+    def request_cancel(self) -> None:
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
+
+    def run(self) -> None:
+        from stt_engine import STTEngine
+
+        if self._cancel.is_cancelled():
+            self.cancelled.emit(_t("İşlem kullanıcı tarafından durduruldu."))
+            return
+        try:
+            engine = STTEngine(engine_name=self._engine_name, status_callback=self.status.emit)
+            result = engine.transcribe(
+                self._audio_path,
+                language=self._language,
+                timestamps=self._timestamps,
+            )
+        except Exception as exc:
+            log.exception("STT dönüştürme hatası")
+            self.failed.emit(str(exc))
+            return
+        if self._cancel.is_cancelled():
+            self.cancelled.emit(_t("İşlem kullanıcı tarafından durduruldu."))
+            return
+        self.finished_ok.emit(result)
+
+
+class SttModelInstallWorker(QThread):
+    """Download one STT model in the background with progress and cancel support."""
+
+    progress = pyqtSignal(int, int, float, float)   # done, total, speed, remaining
+    message = pyqtSignal(str)
+    ok = pyqtSignal(str, str)                       # engine, details
+    failed = pyqtSignal(str, str)                   # engine, error
+    cancelled = pyqtSignal(str)                     # engine
+
+    def __init__(self, engine: str, parent=None):
+        super().__init__(parent)
+        self._engine = engine
+        self._cancel = CancelToken()
+
+    def request_cancel(self) -> None:
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
+
+    def run(self) -> None:
+        from app import downloader, model_manager, stt_engines as stt_registry
+
+        label = stt_registry.spec(self._engine).label
+        try:
+            state = model_manager.install_stt_engine(
+                self._engine,
+                on_progress=self._on_progress,
+                should_stop=self._cancel.should_stop,
+            )
+        except downloader.Cancelled:
+            self.cancelled.emit(self._engine)
+            return
+        except Exception as exc:
+            log.exception("STT model kurulumu başarısız: %s", self._engine)
+            self.failed.emit(self._engine, str(exc))
+            return
+        if self._cancel.is_cancelled():
+            self.cancelled.emit(self._engine)
+            return
+        self.ok.emit(self._engine, f"{label} kuruldu — {state.size_label}")
+
+    def _on_progress(self, update) -> None:
+        if self._cancel.is_cancelled():
+            return
+        filename = update.filename or ""
+        if update.phase == "verifying":
+            self.message.emit(f"Doğrulanıyor: {filename}")
+        elif update.phase == "connecting":
+            self.message.emit(f"Bağlanıyor: {filename}")
+        elif filename:
+            self.message.emit(filename)
+        self.progress.emit(
+            int(update.completed),
+            int(update.total),
+            float(update.speed),
+            float(update.remaining or 0.0),
+        )

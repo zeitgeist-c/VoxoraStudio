@@ -65,8 +65,11 @@ class HardwareDetectionTests(unittest.TestCase):
 
 
 class EngineRegistryTests(unittest.TestCase):
-    def test_three_engines_in_order(self):
-        self.assertEqual(engines.keys(), ("ema", "chatterbox", "voxcpm2"))
+    def test_engines_in_order(self):
+        self.assertEqual(
+            engines.keys(),
+            ("ema", "ahenk_cep", "chatterbox", "voxcpm2", "ahenk_tts"),
+        )
         self.assertEqual(engines.ordered()[0].key, "ema")
 
     def test_default_engine_is_bundled_and_cpu_capable(self):

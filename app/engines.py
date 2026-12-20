@@ -60,6 +60,11 @@ class EngineSpec:
     order: int
     #: extra warning (hardware/language constraint).
     notice: str = ""
+    #: compact card metadata badges (optional).
+    lang_badge: str = ""
+    hardware_badge: str = ""
+    quality_badge: str = ""
+    speed_badge: str = ""
 
     @property
     def bundled(self) -> bool:
@@ -99,14 +104,41 @@ ENGINES: dict[str, EngineSpec] = {
         cpu_ok=True,
         license="Apache-2.0",
         order=0,
+        lang_badge="Türkçe",
+        hardware_badge="CPU",
+        quality_badge="%0.92 WER",
+        speed_badge="Çok hızlı (~30×)",
+    ),
+    "ahenk_cep": EngineSpec(
+        key="ahenk_cep",
+        label="Ahenk Cep",
+        tagline="Türkçe • duygu/stil • CPU'da hızlı (34 MB)",
+        languages=("tr",),
+        cloning=False,
+        voice_design=False,
+        sample_rate=48_000,
+        speed_native=False,
+        delivery=EVEN_DOWNLOAD,
+        model_size_mb=35,
+        runtime_size_mb=380,
+        requires_cuda=False,
+        cpu_ok=True,
+        license="CC-BY-4.0",
+        order=1,
+        notice="CPU üzerinde çalışır; EMA Lightning mimarisiyle duygu/stil destekli Türkçe ses.",
+        lang_badge="Türkçe",
+        hardware_badge="CPU",
+        quality_badge="Duygu / Stil",
+        speed_badge="~5× RT (2 çek.)",
     ),
     "chatterbox": EngineSpec(
         key="chatterbox",
-        label="Chatterbox Multilingual",
-        tagline="16 dil • ses klonlama • en yüksek kalite",
+        label="Chatterbox Multilingual V3",
+        tagline="23 dil • ses klonlama • yüksek kararlılık",
         languages=(
             "tr", "en", "de", "fr", "es", "it", "pt", "ru", "ja",
-            "ko", "zh", "ar", "hi", "nl", "pl", "sv",
+            "ko", "zh", "ar", "hi", "nl", "pl", "sv", "da", "el",
+            "fi", "he", "ms", "no", "sw",
         ),
         cloning=True,
         voice_design=False,
@@ -120,8 +152,12 @@ ENGINES: dict[str, EngineSpec] = {
         requires_cuda=False,
         cpu_ok=True,
         license="MIT",
-        order=1,
+        order=2,
         notice="Bu motor paketi CPU üzerinde çalışır; uzun metinlerde üretim yavaş olabilir.",
+        lang_badge="23 Dil (TR+EN)",
+        hardware_badge="CPU / CUDA",
+        quality_badge="Elo 1020",
+        speed_badge="GPU hızlı",
     ),
     "voxcpm2": EngineSpec(
         key="voxcpm2",
@@ -143,8 +179,34 @@ ENGINES: dict[str, EngineSpec] = {
         requires_cuda=True,
         cpu_ok=False,
         license="Apache-2.0",
-        order=2,
+        order=3,
         notice="Yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır.",
+        lang_badge="30 Dil (TR+EN)",
+        hardware_badge="CUDA",
+        quality_badge="Humanness 63.7",
+        speed_badge="GPU hızlı",
+    ),
+    "ahenk_tts": EngineSpec(
+        key="ahenk_tts",
+        label="Ahenk TTS (VoxCPM2 TR)",
+        tagline="Türkçe • 6 duygu & gülme • 48 kHz (CUDA)",
+        languages=("tr",),
+        cloning=False,
+        voice_design=True,
+        sample_rate=48_000,
+        speed_native=False,
+        delivery=EVEN_DOWNLOAD,
+        model_size_mb=4800,
+        runtime_size_mb=420,
+        requires_cuda=True,
+        cpu_ok=False,
+        license="CC-BY-4.0",
+        order=4,
+        notice="Yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır (VoxCPM2 Türkçe LoRA).",
+        lang_badge="Türkçe",
+        hardware_badge="CUDA",
+        quality_badge="6 Duygu + Gülme",
+        speed_badge="GPU",
     ),
 }
 
@@ -197,6 +259,14 @@ def availability(
 
 def languages_for(key: str) -> tuple[str, ...]:
     return spec(key).languages
+
+
+def matches_language_filter(spec_: EngineSpec, lang_filter: str) -> bool:
+    """Return True if the TTS model supports the requested UI filter ('ALL', 'tr', 'en')."""
+    normalized = (lang_filter or "ALL").strip().lower()
+    if normalized in ("all", ""):
+        return True
+    return normalized in spec_.languages
 
 
 def capabilities_text(spec_: EngineSpec) -> str:

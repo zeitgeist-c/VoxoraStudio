@@ -14,9 +14,11 @@ from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
     QLineF,
+    QPoint,
     QPropertyAnimation,
     QRectF,
     QSize,
+    QTimer,
     Qt,
     pyqtProperty,
     pyqtSignal,
@@ -26,6 +28,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -43,6 +46,7 @@ __all__ = [
     "StatusPill",
     "WaveformView",
     "FormatTile",
+    "SaveBanner",
 ]
 
 
@@ -718,3 +722,111 @@ class WaveformView(QWidget):
             end = max(start + 1, (bucket + 1) * count // target)
             amplitudes.append(max(abs(sample) for sample in samples[start:end]))
         return amplitudes
+
+
+class SaveBanner(QFrame):
+    """Non-blocking save confirmation pill anchored left of a Save button."""
+
+    HEIGHT = 40
+    HOLD_MS = 2400
+    FADE_IN_MS = 150
+    FADE_OUT_MS = 320
+
+    def __init__(self, parent: QWidget | None = None, anchor: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("saveBanner")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._anchor = anchor
+        self._fading_out = False
+        if parent is not None:
+            parent.installEventFilter(self)
+        self.setFixedHeight(self.HEIGHT)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(11, 0, 12, 0)
+        row.setSpacing(8)
+        self.mark = QLabel("✓", self)
+        self.mark.setObjectName("saveBannerMark")
+        self.mark.setFixedSize(22, 22)
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.mark)
+        self.label = QLabel("", self)
+        self.label.setObjectName("saveBannerText")
+        row.addWidget(self.label)
+        row.addStretch(1)
+
+        self._opacity = QGraphicsOpacityEffect(self)
+        self._opacity.setOpacity(0.0)
+        self.setGraphicsEffect(self._opacity)
+        self._animation = QPropertyAnimation(self._opacity, b"opacity", self)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._animation.finished.connect(self._after_animation)
+        self._hold = QTimer(self)
+        self._hold.setSingleShot(True)
+        self._hold.timeout.connect(self.fade_out)
+        self.hide()
+
+    def show_saved(self, text: str) -> None:
+        self.label.setText(text)
+        self.adjustSize()
+        self.place()
+        self.show()
+        self.raise_()
+        self._hold.stop()
+        self._fading_out = False
+        self._animate(1.0, self.FADE_IN_MS)
+        self._hold.start(self.FADE_IN_MS + self.HOLD_MS)
+        QTimer.singleShot(0, self._replace_when_settled)
+
+    def _replace_when_settled(self) -> None:
+        if self.isVisible():
+            self.place()
+
+    def fade_out(self) -> None:
+        self._fading_out = True
+        self._animate(0.0, self.FADE_OUT_MS)
+
+    def _animate(self, target: float, duration_ms: int) -> None:
+        self._animation.stop()
+        self._animation.setDuration(duration_ms)
+        self._animation.setStartValue(self._opacity.opacity())
+        self._animation.setEndValue(target)
+        self._animation.start()
+
+    def _after_animation(self) -> None:
+        if self._fading_out and self._opacity.opacity() <= 0.01:
+            self.hide()
+            self._fading_out = False
+
+    def place(self) -> None:
+        window = self.parentWidget()
+        if window is None:
+            return
+        width = min(340, max(160, self.sizeHint().width()))
+        margin = 16
+        anchor = None
+        try:
+            if self._anchor is not None and self._anchor.isVisible():
+                anchor = self._anchor
+        except RuntimeError:
+            anchor = None
+        if anchor is not None:
+            corner = anchor.mapTo(window, QPoint(0, 0))
+            top = corner.y() + (anchor.height() - self.HEIGHT) // 2
+            top = max(0, min(top, max(0, window.height() - self.HEIGHT)))
+            left = max(margin, corner.x() - 10 - width)
+            self.setGeometry(left, top, width, self.HEIGHT)
+            return
+        left = max(margin, window.width() - margin - width)
+        self.setGeometry(left, max(margin, 64), width, self.HEIGHT)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt API)
+        if (
+            watched is self.parentWidget()
+            and self.isVisible()
+            and event.type()
+            in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest)
+        ):
+            self.place()
+        return super().eventFilter(watched, event)

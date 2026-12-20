@@ -36,6 +36,10 @@ __all__ = [
     "remove_engine",
     "weights_dir",
     "runtime_installed",
+    "stt_weights_dir",
+    "stt_state_for",
+    "install_stt_engine",
+    "remove_stt_engine",
 ]
 
 #: engine whose files ship in the package (no download needed).
@@ -272,3 +276,103 @@ def remove_engine(engine: str, *, remove_weights: bool = True) -> None:
                 shutil.rmtree(root)
             except OSError:
                 log.exception("Model ağırlıkları silinemedi: %s", root)
+
+
+# --- STT model management ----------------------------------------------------
+_STT_WEIGHT_EXTS = (".onnx", ".bin", ".safetensors", ".nemo", ".pt")
+
+
+def _stt_pin_for(engine: str) -> dict:
+    return (pins().get("stt_engines") or {}).get(engine) or {}
+
+
+def stt_weights_dir(engine: str) -> Path:
+    """Folder holding downloaded STT model weights under user data."""
+    from app import paths as app_paths
+
+    return app_paths.models_dir() / "stt" / engine
+
+
+def _stt_weights_ready(engine: str) -> bool:
+    root = stt_weights_dir(engine)
+    if not root.is_dir():
+        return False
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix.lower() in _STT_WEIGHT_EXTS:
+            return True
+    return False
+
+
+def stt_state_for(engine: str) -> EngineState:
+    """Inspect local installation state for one STT model (offline)."""
+    from app import stt_engines as stt_registry
+
+    spec = stt_registry.spec(engine)
+    pin = _stt_pin_for(spec.key)
+    repo_id = str(pin.get("repo_id") or spec.repo_id or "")
+    ready = _stt_weights_ready(spec.key)
+    detail = spec.notice
+    if spec.gated and not ready:
+        detail = (
+            "Hugging Face hesap onayı (HF_TOKEN) gerektirir. "
+            + (spec.notice or "")
+        ).strip()
+    return EngineState(
+        engine=spec.key,
+        label=spec.label,
+        bundled=False,
+        runtime_ok=ready,
+        weights_ok=ready,
+        size_label=spec.size_label(),
+        download_available=bool(repo_id),
+        detail=detail,
+    )
+
+
+def install_stt_engine(
+    engine: str,
+    *,
+    on_progress=None,
+    should_stop=None,
+) -> EngineState:
+    """Download one STT model from Hugging Face into ``models/stt/<engine>``."""
+    from app import hardware, stt_engines as stt_registry
+
+    spec = stt_registry.spec(engine)
+    usable, reason = stt_registry.availability(spec, cuda=hardware.detect().cuda)
+    if not usable:
+        raise downloader.DownloadError(reason)
+    pin = _stt_pin_for(spec.key)
+    repo_id = str(pin.get("repo_id") or spec.repo_id or "")
+    if not repo_id:
+        raise downloader.DownloadError(f"{spec.label} için indirme kaynağı tanımlı değil.")
+    patterns = pin.get("allow_patterns") or None
+    if on_progress:
+        on_progress(downloader.DownloadProgress(
+            completed=0, total=0, speed=0.0, remaining=None,
+            filename=f"{spec.label} indiriliyor", phase="connecting",
+        ))
+    downloader.download_hf_model(
+        repo_id,
+        stt_weights_dir(spec.key),
+        allow_patterns=patterns,
+        should_stop=should_stop,
+        on_progress=on_progress,
+    )
+    log.info("%s STT modeli kuruldu", spec.label)
+    return stt_state_for(spec.key)
+
+
+def remove_stt_engine(engine: str) -> None:
+    """Delete downloaded STT model weights from user data."""
+    import shutil
+
+    root = stt_weights_dir(engine)
+    if root.is_dir():
+        try:
+            shutil.rmtree(root)
+        except OSError:
+            log.exception("STT model ağırlıkları silinemedi: %s", root)
+            raise downloader.DownloadError(
+                f"STT modeli silinemedi: {root}\nProgramı kapatıp yeniden deneyin."
+            ) from None

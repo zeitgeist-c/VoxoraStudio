@@ -96,6 +96,10 @@ def free_space_for(path: Path | str, needed_bytes: int) -> None:
 
 def _open(url: str, offset: int = 0):
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    if url.startswith("https://huggingface.co/"):
+        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        if token:
+            request.add_header("Authorization", f"Bearer {token}")
     if offset:
         request.add_header("Range", f"bytes={offset}-")
     return urllib.request.urlopen(request, timeout=_TIMEOUT)

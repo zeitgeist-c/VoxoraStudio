@@ -20,7 +20,7 @@ from .icons import (
 
 
 # Brand colors live with the visual system rather than being repeated in QSS.
-ACCENT = "#7C6AF7"
+ACCENT = "#8B7CF8"
 ACCENT_SECONDARY = "#2DD4BF"
 
 _STRUCTURE_TOKENS: dict[str, dict[str, int | float]] = {
@@ -63,51 +63,51 @@ _STRUCTURE_TOKENS: dict[str, dict[str, int | float]] = {
 }
 
 _DARK_COLORS = {
-    "window": "#0C0D10",
-    "surface": "#13151B",
-    "surface_alt": "#0F1116",
-    "surface_raised": "#1A1D26",
-    "surface_hover": "#222633",
-    "sidebar": "#0F1116",
-    "sidebar_hover": "#181B24",
-    "sidebar_active": "#1D1B30",
-    "border": "#232734",
-    "border_strong": "#343A4D",
-    "divider": "#1B1E28",
-    "text": "#F3F4F8",
-    "text_secondary": "#C2C7D6",
-    "text_muted": "#8A92A6",
-    "text_disabled": "#5A6173",
-    "placeholder": "#666E82",
+    "window": "#1C1F26",
+    "surface": "#252932",
+    "surface_alt": "#20242D",
+    "surface_raised": "#2E3340",
+    "surface_hover": "#363C4B",
+    "sidebar": "#181B22",
+    "sidebar_hover": "#262B36",
+    "sidebar_active": "#2B264A",
+    "border": "#3A4050",
+    "border_strong": "#4E566B",
+    "divider": "#2D3240",
+    "text": "#F3F5F9",
+    "text_secondary": "#CFD5E3",
+    "text_muted": "#9BA3B8",
+    "text_disabled": "#6A7287",
+    "placeholder": "#7E879E",
     "accent": ACCENT,
-    "accent_hover": "#8E7EF9",
-    "accent_pressed": "#6654E3",
-    "accent_soft": "#1D1A33",
-    "accent_border": "#5D4EC4",
+    "accent_hover": "#9D90FA",
+    "accent_pressed": "#7261E8",
+    "accent_soft": "#2B264A",
+    "accent_border": "#6D5CE7",
     "accent_text": "#FFFFFF",
-    "accent_glow": "#7C6AF7",
+    "accent_glow": "#8B7CF8",
     "secondary": ACCENT_SECONDARY,
     "secondary_hover": "#5EEAD4",
     "secondary_soft": "#102826",
-    "selection": "#382F70",
+    "selection": "#3F357A",
     "selection_text": "#FFFFFF",
-    "focus": "#9D8FFA",
+    "focus": "#A89BFC",
     "danger": "#F46E82",
     "danger_hover": "#E8566D",
     "danger_pressed": "#CF4259",
-    "danger_soft": "#2B161B",
-    "danger_border": "#6B2D39",
+    "danger_soft": "#361D23",
+    "danger_border": "#7A3644",
     "warning": "#F2C15A",
-    "warning_soft": "#272012",
-    "warning_border": "#634E1E",
-    "success": "#4AD295",
-    "success_soft": "#11281E",
-    "success_border": "#225B43",
+    "warning_soft": "#342B18",
+    "warning_border": "#755D26",
+    "success": "#4ADE80",
+    "success_soft": "#1A3327",
+    "success_border": "#2E6B4F",
     "info": "#60B9FA",
-    "info_soft": "#122433",
-    "info_border": "#234F70",
-    "scrollbar": "#343A4B",
-    "scrollbar_hover": "#4C546B",
+    "info_soft": "#1A2E40",
+    "info_border": "#2E5E85",
+    "scrollbar": "#474F63",
+    "scrollbar_hover": "#5E6780",
 }
 
 _LIGHT_COLORS = {
@@ -1029,6 +1029,78 @@ def _stylesheet(theme: str) -> str:
         border-radius: {r['small']}px;
         padding: 5px 8px;
         font-size: {ty['caption']}pt;
+    }}
+    /* Transient save confirmation banner (WordArc SaveBanner pattern) */
+    QFrame#saveBanner {{
+        background: {c['success_soft']};
+        border: 1px solid {c['success_border']};
+        border-radius: {r['medium']}px;
+    }}
+    QLabel#saveBannerMark {{
+        background: {c['success']};
+        color: {c['window']};
+        border-radius: 11px;
+        font-weight: 700;
+        font-size: 10pt;
+    }}
+    QLabel#saveBannerText {{
+        color: {c['success']};
+        font-weight: 600;
+        font-size: {ty['body']}pt;
+        background: transparent;
+    }}
+    /* Compact segmented mode/category switch & spec badges (Layout B) */
+    QFrame#modeSwitch {{
+        background: {c['surface_alt']};
+        border: 1px solid {c['border']};
+        border-radius: {r['medium']}px;
+    }}
+    QPushButton[modeTab="true"] {{
+        background: transparent;
+        color: {c['text_muted']};
+        border: 1px solid transparent;
+        border-radius: {r['small']}px;
+        padding: 5px 12px;
+        min-height: 20px;
+        font-weight: 600;
+    }}
+    QPushButton[modeTab="true"]:hover {{
+        color: {c['text']};
+        background: {c['surface_raised']};
+    }}
+    QPushButton[modeTab="true"]:checked {{
+        background: {c['accent']};
+        color: {c['accent_text']};
+        border-color: {c['accent_hover']};
+    }}
+    QLabel#specBadge {{
+        background: {c['surface_alt']};
+        color: {c['text_secondary']};
+        border: 1px solid {c['border']};
+        border-radius: 9px;
+        padding: 2px 7px;
+        font-size: {ty['badge']}pt;
+        font-weight: 600;
+    }}
+    QLabel#specBadge[tone="lang"] {{
+        background: {c['accent_soft']};
+        color: {c['text']};
+        border-color: {c['accent_border']};
+    }}
+    QLabel#specBadge[tone="metric"] {{
+        background: {c['success_soft']};
+        color: {c['success']};
+        border-color: {c['success_border']};
+    }}
+    QLabel#specBadge[tone="ts"] {{
+        background: {c['info_soft']};
+        color: {c['info']};
+        border-color: {c['info_border']};
+    }}
+    QLabel#specBadge[tone="warn"] {{
+        background: {c['warning_soft']};
+        color: {c['warning']};
+        border-color: {c['warning_border']};
     }}
     """
 

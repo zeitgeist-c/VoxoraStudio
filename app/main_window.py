@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QDoubleSpinBox,
+    QCheckBox,
     QFileDialog,
     QFrame,
     QGraphicsOpacityEffect,
@@ -80,6 +81,7 @@ from .constants import (
     quality_options_for,
 )
 from . import engines as engine_registry
+from . import stt_engines as stt_registry
 from .branding import BRAND_PRIMARY, BRAND_SECONDARY, DISPLAY_NAME, __version__
 from .dialogs import ModelLoadDialog, SynthesisDialog, VoiceGuideDialog
 from .icons import navigation_icon
@@ -89,8 +91,8 @@ from .theme import (
     mark_muted,
     theme_tokens,
 )
-from .widgets import ActionButton, FormatTile, PageHeader, SectionCard, StatusPill, WaveformView
-from .workers import CompressWorker, EngineLoader, SynthWorker, UpdateWorker
+from .widgets import ActionButton, FormatTile, PageHeader, SaveBanner, SectionCard, StatusPill, WaveformView
+from .workers import CompressWorker, EngineLoader, SttModelInstallWorker, SynthWorker, TranscribeWorker, UpdateWorker
 
 __all__ = ["MainWindow", "estimate_duration_range", "trim_leading_silence", "queue_split_lines", "apply_theme"]
 
@@ -278,10 +280,12 @@ class MainWindow(QMainWindow):
         # The Chatterbox language unselected while EMA is active is kept here.
         self._chatterbox_language_id: str = "tr"
         self._loader: QThread | None = None
+        self._loader_seq: int = 0
         self._synth_worker: SynthWorker | None = None
         self._synth_dialog: SynthesisDialog | None = None
         self._synth_cancel_requested = False
         self._history_query: str = ""  # History search filter
+        self._history_kind_filter: str = "ALL"  # ALL | tts | stt
         self._queue: list[str] = []  # Batch production queue
         self._voice_warning_dismissed: bool = False  # In-session: do not show the modal again
         self._queue_running: bool = False
@@ -302,6 +306,17 @@ class MainWindow(QMainWindow):
         self._resolved_theme = "dark"
         self._page_transition = None
         self._model_worker = None
+        self._stt_engine_name: str = stt_registry.DEFAULT_STT_ENGINE
+        self._stt_audio_path: str | None = None
+        self._stt_result = None
+        self._stt_worker: TranscribeWorker | None = None
+        self._stt_timestamps_pref: bool = bool(self.settings.get("stt_timestamps", True))
+        self._models_category: str = "TTS"
+        self._models_lang_filter: str = "ALL"
+        self._mic_recorder = None
+        self._mic_timer = QTimer(self)
+        self._mic_timer.setInterval(250)
+        self._mic_timer.timeout.connect(self._update_mic_timer)
         self._first_run_dialog = None
         self._update_worker: UpdateWorker | None = None
         self._update_manual = False
@@ -332,6 +347,12 @@ class MainWindow(QMainWindow):
         theme = self.settings.get("theme", "dark") if self.settings else "dark"
         self._resolved_theme = apply_theme(QApplication.instance(), theme)
         self._refresh_theme_icons()
+
+    def _bind_card(self, card: SectionCard, title_key: str, subtitle_key: str = "") -> None:
+        """Register a SectionCard heading/subtitle for live retranslation."""
+        self._bind_text(card.set_title, title_key)
+        if subtitle_key:
+            self._bind_text(card.set_subtitle, subtitle_key)
 
     def _bind_text(self, setter, key: str, **kwargs) -> None:
         """Statik bir metni kaydet; dil değişince ``setter`` yeniden uygulanır.
@@ -403,6 +424,25 @@ class MainWindow(QMainWindow):
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.blockSignals(False)
+        if hasattr(self, "engine_combo") or hasattr(self, "generate_engine_combo"):
+            self._populate_engine_combo()
+        if hasattr(self, "stt_engine_combo") or hasattr(self, "stt_generate_engine_combo"):
+            self._populate_stt_engine_combo()
+        if hasattr(self, "compress_bitrate_combo"):
+            current = self.compress_bitrate_combo.currentData()
+            self.compress_bitrate_combo.blockSignals(True)
+            self.compress_bitrate_combo.clear()
+            for label, val in [
+                (t("Düşük (32 kbps)"), "32k"),
+                (t("Normal (48 kbps)"), "48k"),
+                (t("Yüksek (64 kbps)"), "64k"),
+                (t("Çok yüksek (96 kbps)"), "96k"),
+            ]:
+                self.compress_bitrate_combo.addItem(label, val)
+            index = self.compress_bitrate_combo.findData(current)
+            self.compress_bitrate_combo.setCurrentIndex(index if index >= 0 else 1)
+            self.compress_bitrate_combo.blockSignals(False)
+        self._set_button_tooltips()
 
     def _refresh_dynamic_texts(self) -> None:
         """Dile bağlı dinamik metinleri (özet, sayaç, kartlar) yeniden üret."""
@@ -427,6 +467,11 @@ class MainWindow(QMainWindow):
                     method()
                 except (RuntimeError, AttributeError, TypeError):
                     continue
+        if hasattr(self, "voice_card"):
+            try:
+                self._apply_engine_ui_state(self._engine_name)
+            except (RuntimeError, AttributeError, TypeError):
+                pass
 
     def _build_ui(self):
         central = QWidget()
@@ -495,26 +540,80 @@ class MainWindow(QMainWindow):
         root.setSpacing(12)
         shell.addWidget(content, stretch=1)
 
+        self.generate_engine_label = QLabel(t("Motor:"))
+        mark_muted(self.generate_engine_label)
+        self._bind_text(self.generate_engine_label.setText, "Motor:")
+        self.generate_engine_combo = QComboBox()
+        self.generate_engine_combo.setMinimumWidth(190)
+        self.generate_engine_combo.setMaximumWidth(280)
+        self.generate_engine_combo.currentIndexChanged.connect(self._on_generate_engine_changed)
+
         self.btn_generate = ActionButton(t("Ses Üret"), variant="primary", size="large", icon_name="generate")
+        self._bind_text(self.btn_generate.setText, "Ses Üret")
         self.btn_generate.setMinimumWidth(154)
+
+        self.stt_generate_engine_label = QLabel(t("STT Motor:"))
+        mark_muted(self.stt_generate_engine_label)
+        self._bind_text(self.stt_generate_engine_label.setText, "STT Motor:")
+        self.stt_generate_engine_combo = QComboBox()
+        self.stt_generate_engine_combo.setMinimumWidth(190)
+        self.stt_generate_engine_combo.setMaximumWidth(280)
+        self.stt_generate_engine_combo.currentIndexChanged.connect(self._on_stt_generate_engine_changed)
+        self.btn_transcribe = ActionButton(t("Yazıya Çevir"), variant="primary", size="large", icon_name="microphone")
+        self._bind_text(self.btn_transcribe.setText, "Yazıya Çevir")
+        self.btn_transcribe.setMinimumWidth(154)
+        self.btn_transcribe.clicked.connect(self.on_transcribe)
+
+        self._prod_action_stack = QStackedWidget()
+        self._prod_action_stack.setObjectName("prodActionStack")
+        self._prod_action_stack.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        for p_widgets in (
+            (self.generate_engine_label, self.generate_engine_combo, self.btn_generate),
+            (self.stt_generate_engine_label, self.stt_generate_engine_combo, self.btn_transcribe),
+        ):
+            p_page = QWidget()
+            p_layout = QHBoxLayout(p_page)
+            p_layout.setContentsMargins(0, 0, 0, 0)
+            p_layout.setSpacing(8)
+            for pw in p_widgets:
+                p_layout.addWidget(pw)
+            self._prod_action_stack.addWidget(p_page)
+
         self.btn_compress_start = ActionButton(
             t("Sıkıştırmayı Başlat"), variant="primary", size="large", icon_name="compress"
         )
+        self._bind_text(self.btn_compress_start.setText, "Sıkıştırmayı Başlat")
         self.btn_model_cancel = ActionButton(
             t("Durdur"), variant="secondary", size="large", icon_name="close"
         )
         self._bind_text(self.btn_model_cancel.setText, "Durdur")
         self.btn_model_cancel.setVisible(False)
         self.btn_model_cancel.clicked.connect(self.on_cancel_model_install)
+        self.btn_settings_save = ActionButton(
+            t("Kaydet"), variant="primary", size="large", icon_name="save"
+        )
+        self._bind_text(self.btn_settings_save.setText, "Kaydet")
+        self.btn_settings_save.setMinimumWidth(116)
+        self.btn_settings_save.clicked.connect(self.on_save_settings_clicked)
+        self.save_banner = SaveBanner(self, anchor=self.btn_settings_save)
+
         self._page_action_stack = QStackedWidget()
         self._page_action_stack.setObjectName("pageActionStack")
         self._page_action_stack.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        for action in (self.btn_generate, None, self.btn_compress_start, self.btn_model_cancel, None):
+        page_actions = (
+            (self._prod_action_stack,),
+            (),
+            (self.btn_compress_start,),
+            (self.btn_model_cancel,),
+            (self.btn_settings_save,),
+        )
+        for widgets in page_actions:
             action_page = QWidget()
             action_layout = QHBoxLayout(action_page)
             action_layout.setContentsMargins(0, 0, 0, 0)
-            if action is not None:
-                action_layout.addWidget(action)
+            action_layout.setSpacing(8)
+            for widget in widgets:
+                action_layout.addWidget(widget)
             self._page_action_stack.addWidget(action_page)
 
         self._page_meta = (
@@ -570,16 +669,48 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_generate_page(self) -> QScrollArea:
+        wrapper = QWidget()
+        wrapper.setObjectName("pageBody")
+        wrapper_col = QVBoxLayout(wrapper)
+        wrapper_col.setContentsMargins(0, 0, 0, 8)
+        wrapper_col.setSpacing(12)
+
+        # Layout B: compact TTS <-> STT mode switch inside Production tab
+        mode_row = QHBoxLayout()
+        mode_frame = QFrame()
+        mode_frame.setObjectName("modeSwitch")
+        mode_layout = QHBoxLayout(mode_frame)
+        mode_layout.setContentsMargins(4, 4, 4, 4)
+        mode_layout.setSpacing(4)
+        self._btn_mode_tts = QPushButton(t("Ses Üretimi (TTS)"))
+        self._btn_mode_tts.setProperty("modeTab", True)
+        self._btn_mode_tts.setCheckable(True)
+        self._btn_mode_tts.setChecked(True)
+        self._btn_mode_tts.clicked.connect(lambda: self._switch_production_mode(0))
+        self._bind_text(self._btn_mode_tts.setText, "Ses Üretimi (TTS)")
+        self._btn_mode_stt = QPushButton(t("Sesten Yazıya (STT)"))
+        self._btn_mode_stt.setProperty("modeTab", True)
+        self._btn_mode_stt.setCheckable(True)
+        self._btn_mode_stt.clicked.connect(lambda: self._switch_production_mode(1))
+        self._bind_text(self._btn_mode_stt.setText, "Sesten Yazıya (STT)")
+        mode_layout.addWidget(self._btn_mode_tts)
+        mode_layout.addWidget(self._btn_mode_stt)
+        mode_row.addWidget(mode_frame)
+        mode_row.addStretch(1)
+        wrapper_col.addLayout(mode_row)
+
+        self._prod_stack = QStackedWidget()
         body = QWidget()
         body.setObjectName("pageBody")
         main_layout = QHBoxLayout(body)
-        main_layout.setContentsMargins(0, 0, 0, 8)
+        main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(14)
 
         # Left column: text studio (main focus)
         left_col = QVBoxLayout()
         left_col.setSpacing(14)
         editor_card = SectionCard(t("Metin"), t("Metni yazın ya da yapıştırın; üretim tek tıkla."))
+        self._bind_card(editor_card, "Metin", "Metni yazın ya da yapıştırın; üretim tek tıkla.")
         editor_toolbar = QHBoxLayout()
         editor_toolbar.setSpacing(8)
         self.text_stats_label = QLabel(t("0 karakter • 0 kelime • 0 parça • ~0 sn"))
@@ -592,6 +723,7 @@ class MainWindow(QMainWindow):
         self.settings_summary_label.setMinimumWidth(0)
         self.settings_summary_label.setWordWrap(True)
         self.btn_paste = ActionButton(t("Yapıştır"), variant="ghost", size="small", icon_name="paste")
+        self._bind_text(self.btn_paste.setText, "Yapıştır")
         self.btn_clean_text = ActionButton(t("Temizle"), variant="ghost", size="small", icon_name="clean")
         self._bind_text(self.btn_clean_text.setText, "Temizle")
         self.text_stats_label.setMinimumWidth(0)
@@ -606,18 +738,24 @@ class MainWindow(QMainWindow):
         meta_strip.layout().setContentsMargins(10, 6, 10, 6)
         editor_card.content_layout.addWidget(meta_strip)
         self.text_edit = QTextEdit()
-        self.text_edit.setPlaceholderText(t("Metni buraya yazın ya da Yapıştır ile panodan alın.\nHer dolu satır ayrı bir ses olarak üretilebilir."))
+        self._bind_text(
+            self.text_edit.setPlaceholderText,
+            "Metni buraya yazın ya da Yapıştır ile panodan alın.\nHer dolu satır ayrı bir ses olarak üretilebilir.",
+        )
         self.text_edit.setFont(QFont("Segoe UI", 11))
         editor_card.content_layout.addWidget(self.text_edit, stretch=1)
         left_col.addWidget(editor_card, stretch=3)
 
         queue_card = SectionCard(t("Toplu Üretim Kuyruğu"), t("Kuyruğa eklediğiniz her satır sırayla üretilir."))
+        self._bind_card(queue_card, "Toplu Üretim Kuyruğu", "Kuyruğa eklediğiniz her satır sırayla üretilir.")
         queue_buttons = QHBoxLayout()
         queue_buttons.setSpacing(8)
         self.btn_queue_add = ActionButton(t("Metin Ekle"), variant="secondary", size="small", icon_name="add")
         self._bind_text(self.btn_queue_add.setText, "Metin Ekle")
         self.btn_queue_load = ActionButton(t("Dosyadan Yükle"), variant="secondary", size="small", icon_name="upload")
+        self._bind_text(self.btn_queue_load.setText, "Dosyadan Yükle")
         self.btn_queue_run = ActionButton(t("Tümünü Üret"), variant="secondary", size="small", icon_name="queue")
+        self._bind_text(self.btn_queue_run.setText, "Tümünü Üret")
         self.btn_queue_clear = ActionButton(t("Temizle"), variant="ghost", size="small", icon_name="delete")
         self._bind_text(self.btn_queue_clear.setText, "Temizle")
         for button in (self.btn_queue_add, self.btn_queue_load, self.btn_queue_run, self.btn_queue_clear):
@@ -640,10 +778,12 @@ class MainWindow(QMainWindow):
         voice_row = QHBoxLayout()
         voice_row.setSpacing(6)
         self.btn_select_voice = ActionButton(t("Seç"), variant="secondary", size="small", icon_name="microphone")
+        self._bind_text(self.btn_select_voice.setText, "Seç")
         self.btn_select_voice.setToolTip(t("Referans ses örneği dosyası seç (Ctrl+Shift+V)"))
         self.btn_play_voice = ActionButton(t("Dinle"), variant="ghost", size="small", icon_name="play")
         self._bind_text(self.btn_play_voice.setText, "Dinle")
         self.btn_clear_voice = ActionButton(t("Kaldır"), variant="ghost", size="small", icon_name="close")
+        self._bind_text(self.btn_clear_voice.setText, "Kaldır")
         self.btn_play_voice.setEnabled(False)
         self.btn_clear_voice.setEnabled(False)
         voice_row.addWidget(self.btn_select_voice)
@@ -662,11 +802,17 @@ class MainWindow(QMainWindow):
             t("Ses Tasarımı"),
             t("Referans ses olmadan, tarifle yeni bir ses üretin (yalnız VoxCPM2)."),
         )
+        self._bind_card(
+            self.voice_design_card,
+            "Ses Tasarımı",
+            "Referans ses olmadan, tarifle yeni bir ses üretin (yalnız VoxCPM2).",
+        )
         design_row = QHBoxLayout()
         design_row.setSpacing(8)
         self.voice_design_edit = QLineEdit()
-        self.voice_design_edit.setPlaceholderText(
-            t("Örn: Genç bir kadın, sıcak ve sakin ton, hafif yavaş")
+        self._bind_text(
+            self.voice_design_edit.setPlaceholderText,
+            "Örn: Genç bir kadın, sıcak ve sakin ton, hafif yavaş",
         )
         self.voice_design_edit.setToolTip(
             t("Yazdığınız tarif üretilen metnin başına parantez içinde eklenir.\n") +
@@ -684,10 +830,12 @@ class MainWindow(QMainWindow):
         right_col.addWidget(self.voice_design_card)
 
         playback_card = SectionCard(t("Sonuç"), t("Üretim tamamlandığında ses burada görünür."))
+        self._bind_card(playback_card, "Sonuç", "Üretim tamamlandığında ses burada görünür.")
         self.waveform_view = WaveformView()
         self.waveform_view.setMinimumHeight(70)
         playback_card.content_layout.addWidget(self.waveform_view)
         self.playback_hint = QLabel(t("Henüz ses üretilmedi."))
+        self._bind_text(self.playback_hint.setText, "Henüz ses üretilmedi.")
         mark_muted(self.playback_hint)
         self.playback_hint.setWordWrap(True)
         playback_card.content_layout.addWidget(self.playback_hint)
@@ -709,7 +857,140 @@ class MainWindow(QMainWindow):
 
         main_layout.addLayout(left_col, stretch=5)
         main_layout.addLayout(right_col, stretch=2)
-        return self._make_scroll_page(body)
+        self._prod_stack.addWidget(body)
+        self._prod_stack.addWidget(self._build_stt_studio_panel())
+        wrapper_col.addWidget(self._prod_stack, stretch=1)
+        return self._make_scroll_page(wrapper)
+
+    def _build_stt_studio_panel(self) -> QWidget:
+        panel = QWidget()
+        panel.setObjectName("pageBody")
+        layout = QHBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+
+        # Left card: audio source & options
+        source_card = SectionCard(
+            t("Ses Kaynağı"),
+            t("Ses veya video dosyasını seçin; yazıya dönüştürün."),
+        )
+        self._bind_card(
+            source_card,
+            "Ses Kaynağı",
+            "Ses veya video dosyasını seçin; yazıya dönüştürün.",
+        )
+        self.stt_file_label = QLabel(t("Henüz ses dosyası seçilmedi."))
+        self.stt_file_label.setWordWrap(True)
+        mark_muted(self.stt_file_label)
+        source_card.content_layout.addWidget(self.stt_file_label)
+
+        file_row = QHBoxLayout()
+        file_row.setSpacing(8)
+        self.btn_stt_select_file = ActionButton(
+            t("Dosya Seç"), variant="secondary", size="small", icon_name="folder"
+        )
+        self._bind_text(self.btn_stt_select_file.setText, "Dosya Seç")
+        self.btn_stt_select_file.clicked.connect(self.on_stt_select_file)
+        self.btn_stt_record = ActionButton(
+            t("Mikrofondan Kaydet"), variant="secondary", size="small", icon_name="microphone"
+        )
+        self._bind_text(self.btn_stt_record.setText, "Mikrofondan Kaydet")
+        self.btn_stt_record.clicked.connect(self.on_stt_toggle_record)
+        self.stt_record_timer_label = QLabel("")
+        self.stt_record_timer_label.setObjectName("modelMeta")
+        file_row.addWidget(self.btn_stt_select_file)
+        file_row.addWidget(self.btn_stt_record)
+        file_row.addWidget(self.stt_record_timer_label)
+        file_row.addStretch(1)
+        source_card.content_layout.addLayout(file_row)
+
+        lang_row = QHBoxLayout()
+        lang_row.setSpacing(8)
+        stt_lang_lbl = QLabel(t("Konuşma dili"))
+        self._bind_text(stt_lang_lbl.setText, "Konuşma dili")
+        self.stt_live_lang_combo = QComboBox()
+        for code, name in (
+            ("auto", "Otomatik algıla"),
+            ("tr", "Türkçe"),
+            ("en", "İngilizce"),
+            ("de", "Almanca"),
+            ("fr", "Fransızca"),
+            ("es", "İspanyolca"),
+            ("it", "İtalyanca"),
+            ("pt", "Portekizce"),
+            ("ru", "Rusça"),
+            ("ar", "Arapça"),
+        ):
+            self.stt_live_lang_combo.addItem(t(name) if code == "auto" else f"{t(name)} ({code})", code)
+        self.stt_live_lang_combo.currentIndexChanged.connect(self._on_stt_live_lang_changed)
+        lang_row.addWidget(stt_lang_lbl)
+        lang_row.addWidget(self.stt_live_lang_combo, stretch=1)
+        source_card.content_layout.addLayout(lang_row)
+
+        ts_row = QHBoxLayout()
+        ts_lbl = QLabel(t("Zaman damgası"))
+        self._bind_text(ts_lbl.setText, "Zaman damgası")
+        self.stt_ts_status_pill = StatusPill(t("Açık"), "info")
+        ts_row.addWidget(ts_lbl)
+        ts_row.addStretch(1)
+        ts_row.addWidget(self.stt_ts_status_pill)
+        source_card.content_layout.addLayout(ts_row)
+        source_card.content_layout.addStretch(1)
+
+        # Right card: transcript output & TXT/SRT/VTT/JSON exports
+        output_card = SectionCard(
+            t("Çıktı Metni"),
+            t("Dönüştürülen metin burada görünür; TXT, SRT, VTT veya JSON olarak kaydedin."),
+        )
+        self._bind_card(
+            output_card,
+            "Çıktı Metni",
+            "Dönüştürülen metin burada görünür; TXT, SRT, VTT veya JSON olarak kaydedin.",
+        )
+        self.stt_output_edit = QTextEdit()
+        self._bind_text(
+            self.stt_output_edit.setPlaceholderText,
+            "Dönüştürülen metin burada görünecek…",
+        )
+        self.stt_output_edit.setFont(QFont("Segoe UI", 10))
+        output_card.content_layout.addWidget(self.stt_output_edit, stretch=1)
+
+        export_row = QHBoxLayout()
+        export_row.setSpacing(6)
+        self.btn_stt_copy = ActionButton(t("Kopyala"), variant="secondary", size="small", icon_name="paste")
+        self._bind_text(self.btn_stt_copy.setText, "Kopyala")
+        self.btn_stt_copy.clicked.connect(self.on_stt_copy)
+        self.btn_stt_save_txt = ActionButton("TXT", variant="secondary", size="small", icon_name="save")
+        self.btn_stt_save_txt.clicked.connect(lambda: self.on_stt_save("txt"))
+        self.btn_stt_save_srt = ActionButton("SRT", variant="secondary", size="small", icon_name="save")
+        self.btn_stt_save_srt.clicked.connect(lambda: self.on_stt_save("srt"))
+        self.btn_stt_save_vtt = ActionButton("VTT", variant="secondary", size="small", icon_name="save")
+        self.btn_stt_save_vtt.clicked.connect(lambda: self.on_stt_save("vtt"))
+        self.btn_stt_save_json = ActionButton("JSON", variant="secondary", size="small", icon_name="save")
+        self.btn_stt_save_json.clicked.connect(lambda: self.on_stt_save("json"))
+        self.btn_stt_save_srt.setEnabled(False)
+        self.btn_stt_save_vtt.setEnabled(False)
+        export_row.addWidget(self.btn_stt_copy)
+        export_row.addStretch(1)
+        for btn in (self.btn_stt_save_txt, self.btn_stt_save_srt, self.btn_stt_save_vtt, self.btn_stt_save_json):
+            export_row.addWidget(btn)
+        output_card.content_layout.addLayout(export_row)
+
+        layout.addWidget(source_card, stretch=2)
+        layout.addWidget(output_card, stretch=5)
+        return panel
+
+    def _switch_production_mode(self, index: int) -> None:
+        if not hasattr(self, "_prod_stack"):
+            return
+        idx = 1 if index == 1 else 0
+        self._prod_stack.setCurrentIndex(idx)
+        if hasattr(self, "_prod_action_stack"):
+            self._prod_action_stack.setCurrentIndex(idx)
+        self._btn_mode_tts.setChecked(idx == 0)
+        self._btn_mode_stt.setChecked(idx == 1)
+        if idx == 1:
+            self._apply_stt_engine_ui_state(self._stt_engine_name)
 
     def _build_settings_page(self) -> QScrollArea:
         """Ayarlar A: sol kategori menüsü + tek kategori kartı sağda."""
@@ -720,10 +1001,18 @@ class MainWindow(QMainWindow):
         settings_layout.setSpacing(14)
 
         cat_card = SectionCard(t("Kategoriler"), t("Ayar grubunu seçin."))
+        self._bind_card(cat_card, "Kategoriler", "Ayar grubunu seçin.")
         cat_list = QVBoxLayout()
         cat_list.setSpacing(6)
         self._settings_cat_buttons = []
-        cat_items = [("Ses", "sliders", 0), ("Çıktı", "folder", 1), ("Görünüm", "settings", 2), ("Güncelleme", "upload", 3), ("Sıfırla", "reset", 4)]
+        cat_items = [
+            ("Ses", "sliders", 0),
+            ("Sesten Yazıya", "microphone", 1),
+            ("Çıktı", "folder", 2),
+            ("Görünüm", "settings", 3),
+            ("Güncelleme", "upload", 4),
+            ("Sıfırla", "reset", 5),
+        ]
         self._settings_cat_icon_names = [icon_name for _, icon_name, _ in cat_items]
         for label, icon_name, index in cat_items:
             button = QPushButton(t(label))
@@ -750,6 +1039,11 @@ class MainWindow(QMainWindow):
         voice_col.setContentsMargins(0, 0, 0, 0)
         voice_col.setSpacing(14)
         settings_card = SectionCard(t("Ses Ayarları"), t("Ses motorunu seçin; profil veya ayrıntılı ayarla üretim karakterini belirleyin."))
+        self._bind_card(
+            settings_card,
+            "Ses Ayarları",
+            "Ses motorunu seçin; profil veya ayrıntılı ayarla üretim karakterini belirleyin.",
+        )
         settings_panel = QWidget()
         settings_grid = QGridLayout(settings_panel)
         settings_grid.setContentsMargins(0, 0, 0, 0)
@@ -856,20 +1150,104 @@ class MainWindow(QMainWindow):
         voice_col.addStretch(1)
         self._settings_stack.addWidget(voice_panel)
 
-        # Category 1: Output
+        # Kategori 1: Sesten Yazıya (STT)
+        stt_panel = QWidget()
+        stt_col = QVBoxLayout(stt_panel)
+        stt_col.setContentsMargins(0, 0, 0, 0)
+        stt_col.setSpacing(14)
+        stt_settings_card = SectionCard(
+            t("Sesten Yazıya (STT) Ayarları"),
+            t("Varsayılan modeli, konuşma dilini ve zaman damgalı çıktı tercihini belirleyin."),
+        )
+        self._bind_card(
+            stt_settings_card,
+            "Sesten Yazıya (STT) Ayarları",
+            "Varsayılan modeli, konuşma dilini ve zaman damgalı çıktı tercihini belirleyin.",
+        )
+        stt_grid = QGridLayout()
+        stt_grid.setContentsMargins(0, 0, 0, 0)
+        stt_grid.setHorizontalSpacing(14)
+        stt_grid.setVerticalSpacing(12)
+
+        lbl_stt_engine = QLabel()
+        self._bind_text(lbl_stt_engine.setText, "STT modeli")
+        self.stt_engine_combo = QComboBox()
+        self._populate_stt_engine_combo()
+        self.stt_engine_combo.currentIndexChanged.connect(self._on_stt_engine_changed)
+
+        lbl_stt_lang = QLabel()
+        self._bind_text(lbl_stt_lang.setText, "Konuşma dili")
+        self.stt_language_combo = QComboBox()
+        for code, name in (
+            ("auto", "Otomatik algıla"),
+            ("tr", "Türkçe"),
+            ("en", "İngilizce"),
+            ("de", "Almanca"),
+            ("fr", "Fransızca"),
+            ("es", "İspanyolca"),
+            ("it", "İtalyanca"),
+            ("pt", "Portekizce"),
+            ("ru", "Rusça"),
+            ("ar", "Arapça"),
+        ):
+            self.stt_language_combo.addItem(t(name) if code == "auto" else f"{t(name)} ({code})", code)
+        self.stt_language_combo.currentIndexChanged.connect(self._on_stt_settings_lang_changed)
+
+        lbl_stt_fmt = QLabel()
+        self._bind_text(lbl_stt_fmt.setText, "Varsayılan çıktı")
+        self.stt_format_combo = QComboBox()
+        for fmt_key, fmt_label in (
+            ("txt", "TXT (Düz metin)"),
+            ("srt", "SRT (Altyazı)"),
+            ("vtt", "VTT (WebVTT)"),
+            ("json", "JSON (Yapılandırılmış)"),
+        ):
+            self.stt_format_combo.addItem(t(fmt_label), fmt_key)
+
+        self.stt_timestamps_cb = QCheckBox(t("Zaman damgalı çıktı (SRT / VTT / [00:00])"))
+        self._bind_text(self.stt_timestamps_cb.setText, "Zaman damgalı çıktı (SRT / VTT / [00:00])")
+        self.stt_timestamps_cb.toggled.connect(self._on_stt_timestamps_toggled)
+        self.stt_timestamps_note = QLabel("")
+        self.stt_timestamps_note.setWordWrap(True)
+        mark_muted(self.stt_timestamps_note)
+
+        stt_grid.addWidget(lbl_stt_engine, 0, 0)
+        stt_grid.addWidget(self.stt_engine_combo, 0, 1)
+        stt_grid.addWidget(lbl_stt_lang, 1, 0)
+        stt_grid.addWidget(self.stt_language_combo, 1, 1)
+        stt_grid.addWidget(lbl_stt_fmt, 2, 0)
+        stt_grid.addWidget(self.stt_format_combo, 2, 1)
+        stt_grid.addWidget(self.stt_timestamps_cb, 3, 0, 1, 2)
+        stt_grid.addWidget(self.stt_timestamps_note, 4, 0, 1, 2)
+        stt_grid.setColumnStretch(1, 1)
+        stt_settings_card.content_layout.addLayout(stt_grid)
+        stt_col.addWidget(stt_settings_card)
+        stt_col.addStretch(1)
+        self._settings_stack.addWidget(stt_panel)
+        self._apply_stt_engine_ui_state(self._stt_engine_name)
+
+        # Category 2: Output
         output_panel = QWidget()
         output_col = QVBoxLayout(output_panel)
         output_col.setContentsMargins(0, 0, 0, 0)
         output_col.setSpacing(14)
         output_card = SectionCard(t("Kayıt ve Kalite"), t("Otomatik çıktı klasörünü, çıktı biçimini ve kalitesini belirleyin."))
+        self._bind_card(
+            output_card,
+            "Kayıt ve Kalite",
+            "Otomatik çıktı klasörünü, çıktı biçimini ve kalitesini belirleyin.",
+        )
         output_panel_grid = QGridLayout()
         output_panel_grid.setContentsMargins(0, 0, 0, 0)
         output_panel_grid.setSpacing(8)
         self.output_dir_label = QLabel("")
         self.output_dir_label.setWordWrap(True)
         self.btn_select_output_dir = ActionButton(t("Klasör Seç"), variant="secondary", size="small", icon_name="folder")
+        self._bind_text(self.btn_select_output_dir.setText, "Klasör Seç")
         self.btn_open_output_dir = ActionButton(t("Klasörü Aç"), variant="ghost", size="small", icon_name="folder-open")
+        self._bind_text(self.btn_open_output_dir.setText, "Klasörü Aç")
         self.btn_reset_output_dir = ActionButton(t("Varsayılana Dön"), variant="ghost", size="small", icon_name="reset")
+        self._bind_text(self.btn_reset_output_dir.setText, "Varsayılana Dön")
         lbl_varsayılan_klasör_lbl = QLabel()
         self._bind_text(lbl_varsayılan_klasör_lbl.setText, "Varsayılan klasör")
         output_panel_grid.addWidget(lbl_varsayılan_klasör_lbl, 0, 0)
@@ -889,6 +1267,7 @@ class MainWindow(QMainWindow):
         self.quality_combo = QComboBox()
         self.quality_combo.currentIndexChanged.connect(self._on_output_quality_changed)
         format_help = QLabel(t(OUTPUT_FORMAT_HELP))
+        self._bind_text(format_help.setText, OUTPUT_FORMAT_HELP)
         format_help.setWordWrap(True)
         mark_muted(format_help)
         format_box = QVBoxLayout()
@@ -903,6 +1282,10 @@ class MainWindow(QMainWindow):
         output_panel_grid.addWidget(format_label_widget, 2, 0)
         output_panel_grid.addLayout(format_box, 2, 1, 1, 3)
         self.output_format_note = QLabel(t("Her üretim seçilen biçimde çıktı klasörüne kaydedilir; eski kayıtlar değişmez."))
+        self._bind_text(
+            self.output_format_note.setText,
+            "Her üretim seçilen biçimde çıktı klasörüne kaydedilir; eski kayıtlar değişmez.",
+        )
         self.output_format_note.setWordWrap(True)
         mark_muted(self.output_format_note)
         output_panel_grid.addWidget(self.output_format_note, 3, 1, 1, 3)
@@ -910,12 +1293,14 @@ class MainWindow(QMainWindow):
         output_card.content_layout.addLayout(output_panel_grid)
 
         compress_out_card = SectionCard(t("Sıkıştırma Çıktısı"), t("Sıkıştırılmış dosyalar için varsayılan konum."))
+        self._bind_card(compress_out_card, "Sıkıştırma Çıktısı", "Sıkıştırılmış dosyalar için varsayılan konum.")
         self.compress_output_label = QLabel(t("(boş = orijinal dosyanın yanına kaydet)"))
         self.compress_output_label.setWordWrap(True)
         mark_muted(self.compress_output_label)
         compress_out_row = QHBoxLayout()
         compress_out_row.addWidget(self.compress_output_label, stretch=1)
         self.btn_compress_output_dir = ActionButton(t("Seç"), variant="secondary", size="small", icon_name="folder")
+        self._bind_text(self.btn_compress_output_dir.setText, "Seç")
         self.btn_compress_output_dir.clicked.connect(self.on_compress_select_output_dir)
         self.btn_compress_clear_output = ActionButton(t("Temizle"), variant="ghost", size="small", icon_name="close")
         self._bind_text(self.btn_compress_clear_output.setText, "Temizle")
@@ -934,6 +1319,7 @@ class MainWindow(QMainWindow):
         look_col.setContentsMargins(0, 0, 0, 0)
         look_col.setSpacing(14)
         look_card = SectionCard(t("Görünüm"), t("Tema ve arayüz tercihleri."))
+        self._bind_card(look_card, "Görünüm", "Tema ve arayüz tercihleri.")
         look_grid = QGridLayout()
         look_grid.setContentsMargins(0, 0, 0, 0)
         look_grid.setSpacing(8)
@@ -942,7 +1328,9 @@ class MainWindow(QMainWindow):
         self.theme_combo.addItem(t("Açık"), "light")
         self.theme_combo.addItem(t("Sistem"), "system")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        look_grid.addWidget(QLabel(t("Tema")), 0, 0)
+        lbl_tema_lbl = QLabel()
+        self._bind_text(lbl_tema_lbl.setText, "Tema")
+        look_grid.addWidget(lbl_tema_lbl, 0, 0)
         look_grid.addWidget(self.theme_combo, 0, 1, 1, 2)
         look_grid.setColumnStretch(1, 1)
 
@@ -960,6 +1348,8 @@ class MainWindow(QMainWindow):
             set_setting=self._set_option)
         self._autostart_cb, self._tray_cb = build_settings_widgets(
             self._autostart_controller, self._tray_option)
+        self._bind_text(self._autostart_cb.setText, "Windows'ta otomatik başlat")
+        self._bind_text(self._tray_cb.setText, "Kapatılınca tepsiye küçült")
         lbl_windows_başlangıcı_lbl = QLabel()
         self._bind_text(lbl_windows_başlangıcı_lbl.setText, "Windows başlangıcı")
         look_grid.addWidget(lbl_windows_başlangıcı_lbl, 1, 0)
@@ -990,6 +1380,7 @@ class MainWindow(QMainWindow):
         update_col.setContentsMargins(0, 0, 0, 0)
         update_col.setSpacing(14)
         update_card = SectionCard(t("Güncelleme"), t("Yeni sürümleri denetleyin ve tek tıkla kurun."))
+        self._bind_card(update_card, "Güncelleme", "Yeni sürümleri denetleyin ve tek tıkla kurun.")
         update_grid = QGridLayout()
         update_grid.setContentsMargins(0, 0, 0, 0)
         update_grid.setSpacing(8)
@@ -999,8 +1390,11 @@ class MainWindow(QMainWindow):
         self.update_stats_label.setWordWrap(True)
         mark_muted(self.update_stats_label)
         self.btn_update_check = ActionButton(t("Güncellemeleri Denetle"), variant="secondary", icon_name="refresh")
+        self._bind_text(self.btn_update_check.setText, "Güncellemeleri Denetle")
         self.btn_update_install = ActionButton(t("İndir ve Kur"), variant="primary", icon_name="download")
+        self._bind_text(self.btn_update_install.setText, "İndir ve Kur")
         self.btn_update_cancel = ActionButton(t("Vazgeç"), variant="ghost", icon_name="close")
+        self._bind_text(self.btn_update_cancel.setText, "Vazgeç")
         self.btn_update_check.clicked.connect(self.on_update_check)
         self.btn_update_install.clicked.connect(self.on_update_install)
         self.btn_update_cancel.clicked.connect(self.on_update_cancel)
@@ -1027,8 +1421,13 @@ class MainWindow(QMainWindow):
         reset_col.setContentsMargins(0, 0, 0, 0)
         reset_col.setSpacing(14)
         reset_card = SectionCard(t("Sıfırlama"), t("Tüm ayarları varsayılana döndürür; geçmiş korunur."))
+        self._bind_card(reset_card, "Sıfırlama", "Tüm ayarları varsayılana döndürür; geçmiş korunur.")
         self.btn_reset_settings = ActionButton(t("Tüm Ayarları Sıfırla"), variant="destructive", icon_name="reset")
-        self.btn_reset_settings.setToolTip(t("Tüm ayarları varsayılana döndürür (geçmiş korunur)"))
+        self._bind_text(self.btn_reset_settings.setText, "Tüm Ayarları Sıfırla")
+        self._bind_text(
+            self.btn_reset_settings.setToolTip,
+            "Tüm ayarları varsayılana döndürür (geçmiş korunur)",
+        )
         self.btn_reset_settings.clicked.connect(self.on_reset_all_settings)
         reset_card.content_layout.addWidget(self.btn_reset_settings)
         reset_col.addWidget(reset_card)
@@ -1053,17 +1452,37 @@ class MainWindow(QMainWindow):
         history_layout.setSpacing(14)
 
         list_card = SectionCard(t("Arşiv"), t("Kayıt seçin; ayrıntısı sağda açılır."))
+        self._bind_card(list_card, "Arşiv", "Kayıt seçin; ayrıntısı sağda açılır.")
         self._history_search = QLineEdit()
-        self._history_search.setPlaceholderText(t("Ara (ad veya metin)…"))
+        self._bind_text(self._history_search.setPlaceholderText, "Ara (ad veya metin)…")
         self._history_search.setClearButtonEnabled(True)
         self._history_search.textChanged.connect(self._on_history_search_changed)
         list_card.content_layout.addWidget(self._history_search)
+
+        kind_frame = QFrame()
+        kind_frame.setObjectName("modeSwitch")
+        kind_row = QHBoxLayout(kind_frame)
+        kind_row.setContentsMargins(4, 4, 4, 4)
+        kind_row.setSpacing(4)
+        self._history_kind_buttons: dict[str, QPushButton] = {}
+        for k_key, k_label in (("ALL", "Tümü"), ("tts", "TTS"), ("stt", "STT")):
+            btn = QPushButton(t(k_label))
+            btn.setProperty("modeTab", True)
+            btn.setCheckable(True)
+            btn.setChecked(k_key == "ALL")
+            btn.clicked.connect(lambda _c=False, k=k_key: self._set_history_kind_filter(k))
+            if k_key == "ALL":
+                self._bind_text(btn.setText, k_label)
+            kind_row.addWidget(btn)
+            self._history_kind_buttons[k_key] = btn
+        list_card.content_layout.addWidget(kind_frame)
         self.history_list = QListWidget()
         self.history_list.itemSelectionChanged.connect(self._on_history_selection_changed)
         list_card.content_layout.addWidget(self.history_list, stretch=1)
         history_layout.addWidget(list_card, stretch=4)
 
         detail_card = SectionCard(t("Kayıt Ayrıntısı"), t("Seçili üretimin özeti ve eylemleri."))
+        self._bind_card(detail_card, "Kayıt Ayrıntısı", "Seçili üretimin özeti ve eylemleri.")
         self._history_detail_name = QLabel(t("Kayıt seçilmedi"))
         self._history_detail_name.setObjectName("cardTitle")
         self._history_detail_name.setWordWrap(True)
@@ -1080,10 +1499,13 @@ class MainWindow(QMainWindow):
         detail_actions = QGridLayout()
         detail_actions.setSpacing(8)
         self.btn_regenerate_history = ActionButton(t("Yeniden Üret"), variant="primary", icon_name="generate")
+        self._bind_text(self.btn_regenerate_history.setText, "Yeniden Üret")
         self.btn_restore_history = ActionButton(t("Metni Geri Al"), variant="secondary", icon_name="refresh")
         self._bind_text(self.btn_restore_history.setText, "Metni Geri Al")
         self.btn_play_history = ActionButton(t("Çal"), variant="secondary", icon_name="play")
+        self._bind_text(self.btn_play_history.setText, "Çal")
         self.btn_open_history = ActionButton(t("Klasörde Göster"), variant="ghost", icon_name="folder-open")
+        self._bind_text(self.btn_open_history.setText, "Klasörde Göster")
         self.btn_delete_history = ActionButton(t("Sil"), variant="destructive", icon_name="delete")
         self._bind_text(self.btn_delete_history.setText, "Sil")
         self.btn_bulk_delete_history = ActionButton(t("Toplu Sil"), variant="ghost", icon_name="delete")
@@ -1109,6 +1531,7 @@ class MainWindow(QMainWindow):
         compress_layout.setSpacing(14)
 
         tools_card = SectionCard(t("Araçlar"), t("Bir araç seçin."))
+        self._bind_card(tools_card, "Araçlar", "Bir araç seçin.")
         tools_list = QVBoxLayout()
         tools_list.setSpacing(6)
         self._tool_buttons = []
@@ -1148,6 +1571,11 @@ class MainWindow(QMainWindow):
             t("Kaynak Dosyalar"),
             t("WAV, MP3, FLAC veya OGG dosyalarını listeye ekleyin."),
         )
+        self._bind_card(
+            self.compress_files_card,
+            "Kaynak Dosyalar",
+            "WAV, MP3, FLAC veya OGG dosyalarını listeye ekleyin.",
+        )
         compress_buttons = QHBoxLayout()
         compress_buttons.setSpacing(8)
         self.btn_compress_add = ActionButton(t("Dosya Ekle"), variant="secondary", size="small", icon_name="file-add")
@@ -1164,6 +1592,11 @@ class MainWindow(QMainWindow):
         compress_col.addWidget(self.compress_files_card)
 
         options_card = SectionCard(t("Sıkıştırma Ayarları"), t("Konuşma için dengeli Opus kalitesini ve çıktı konumunu seçin."))
+        self._bind_card(
+            options_card,
+            "Sıkıştırma Ayarları",
+            "Konuşma için dengeli Opus kalitesini ve çıktı konumunu seçin.",
+        )
         bitrate_row = QHBoxLayout()
         bitrate_row.addWidget(QLabel("Bitrate:"))
         self.compress_bitrate_combo = QComboBox()
@@ -1178,6 +1611,7 @@ class MainWindow(QMainWindow):
         compress_col.addWidget(options_card)
 
         results_card = SectionCard(t("Sonuçlar"))
+        self._bind_card(results_card, "Sonuçlar")
         self.compress_results = QListWidget()
         self.compress_results.setMinimumHeight(100)
         self.compress_results.setMaximumHeight(180)
@@ -1192,9 +1626,11 @@ class MainWindow(QMainWindow):
         sys_col.setContentsMargins(0, 0, 0, 0)
         sys_col.setSpacing(14)
         sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA ve ffmpeg durumu."))
+        self._bind_card(sys_card, "Sistem", "Motor, GPU, CUDA ve ffmpeg durumu.")
         self.device_label = QLabel(t("Cihaz: hazırlanıyor"))
         self.gpu_label = QLabel(t("GPU: kontrol ediliyor"))
         self.btn_system_info = ActionButton(t("Ayrıntılı Bilgi"), variant="secondary", icon_name="info")
+        self._bind_text(self.btn_system_info.setText, "Ayrıntılı Bilgi")
         sys_card.content_layout.addWidget(self.device_label)
         sys_card.content_layout.addWidget(self.gpu_label)
         sys_card.content_layout.addWidget(self.btn_system_info)
@@ -1205,14 +1641,14 @@ class MainWindow(QMainWindow):
         compress_layout.addWidget(self._tool_stack, stretch=1)
         return self._make_scroll_page(compress_tab)
 
-    def _build_models_page(self) -> QScrollArea:
-        """Modeller sayfası: motorları indir/kaldır, disk kullanımını gör.
+    def _make_spec_badge(self, text: str, tone: str = "meta") -> QLabel:
+        badge = QLabel(t(text))
+        badge.setObjectName("specBadge")
+        badge.setProperty("tone", tone)
+        return badge
 
-        Kart başına bir motor. Üç durum vardır ve üçü de ayrı görünür:
-        kurulu, indirilmedi, yarım (kütüphane var ağırlık yok ya da tersi).
-        Donanıma uymayan motor kartı görünür ama eylem düğmesi kapalıdır —
-        kullanıcı "neden yok" diye sormasın, gerekçeyi kartta okusun.
-        """
+    def _build_models_page(self) -> QScrollArea:
+        """Modeller sayfası (Maket B): TTS/STT kategori ayrımı + dil filtresi + 2 sütunlu kompakt kartlar."""
         from app import engines as engine_registry
         from app import hardware, model_manager
 
@@ -1221,11 +1657,62 @@ class MainWindow(QMainWindow):
         body.setObjectName("pageBody")
         col = QVBoxLayout(body)
         col.setContentsMargins(0, 0, 0, 8)
-        col.setSpacing(14)
+        col.setSpacing(12)
 
+        # Top category & language filter bar
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(8)
+        cat_frame = QFrame()
+        cat_frame.setObjectName("modeSwitch")
+        cat_layout = QHBoxLayout(cat_frame)
+        cat_layout.setContentsMargins(4, 4, 4, 4)
+        cat_layout.setSpacing(4)
+
+        tts_count = len(engine_registry.ordered())
+        stt_count = len(stt_registry.ordered())
+        self._btn_models_tts = QPushButton(t("Ses Üretim · TTS ({n})", n=tts_count))
+        self._btn_models_tts.setProperty("modeTab", True)
+        self._btn_models_tts.setCheckable(True)
+        self._btn_models_tts.setChecked(True)
+        self._btn_models_tts.clicked.connect(lambda: self._switch_models_category("TTS"))
+
+        self._btn_models_stt = QPushButton(t("Sesten Yazıya · STT ({n})", n=stt_count))
+        self._btn_models_stt.setProperty("modeTab", True)
+        self._btn_models_stt.setCheckable(True)
+        self._btn_models_stt.clicked.connect(lambda: self._switch_models_category("STT"))
+
+        cat_layout.addWidget(self._btn_models_tts)
+        cat_layout.addWidget(self._btn_models_stt)
+        filter_row.addWidget(cat_frame)
+        filter_row.addStretch(1)
+
+        lang_frame = QFrame()
+        lang_frame.setObjectName("modeSwitch")
+        lang_layout = QHBoxLayout(lang_frame)
+        lang_layout.setContentsMargins(4, 4, 4, 4)
+        lang_layout.setSpacing(4)
+        self._models_lang_buttons: dict[str, QPushButton] = {}
+        for lkey, llabel in (("ALL", "Tümü"), ("tr", "Türkçe"), ("en", "İngilizce")):
+            btn = QPushButton(t(llabel))
+            btn.setProperty("modeTab", True)
+            btn.setCheckable(True)
+            btn.setChecked(lkey == "ALL")
+            btn.clicked.connect(lambda _c=False, k=lkey: self._set_models_lang_filter(k))
+            self._bind_text(btn.setText, llabel)
+            lang_layout.addWidget(btn)
+            self._models_lang_buttons[lkey] = btn
+        filter_row.addWidget(lang_frame)
+        col.addLayout(filter_row)
+
+        # 2-column TTS model cards grid
+        self._tts_models_grid_widget = QWidget()
+        self._tts_models_grid = QGridLayout(self._tts_models_grid_widget)
+        self._tts_models_grid.setContentsMargins(0, 0, 0, 0)
+        self._tts_models_grid.setHorizontalSpacing(12)
+        self._tts_models_grid.setVerticalSpacing(12)
         self._model_cards: dict[str, dict] = {}
 
-        for spec in engine_registry.ordered():
+        for idx, spec in enumerate(engine_registry.ordered()):
             state = model_manager.state_for(spec.key)
             usable, reason = engine_registry.availability(
                 spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
@@ -1233,9 +1720,22 @@ class MainWindow(QMainWindow):
             card = SectionCard(spec.label, engine_registry.capabilities_text(spec))
             if not usable:
                 card.setProperty("unavailable", True)
-            row = QHBoxLayout()
-            row.setSpacing(10)
 
+            badges_row = QHBoxLayout()
+            badges_row.setSpacing(5)
+            if spec.lang_badge:
+                badges_row.addWidget(self._make_spec_badge(spec.lang_badge, "lang"))
+            if spec.quality_badge:
+                badges_row.addWidget(self._make_spec_badge(spec.quality_badge, "metric"))
+            if spec.hardware_badge:
+                badges_row.addWidget(self._make_spec_badge(spec.hardware_badge, "meta"))
+            if spec.speed_badge:
+                badges_row.addWidget(self._make_spec_badge(spec.speed_badge, "meta"))
+            badges_row.addStretch(1)
+            card.content_layout.addLayout(badges_row)
+
+            row = QHBoxLayout()
+            row.setSpacing(8)
             info = QVBoxLayout()
             info.setSpacing(3)
             size_label = QLabel(t("İndirme boyutu: {size}", size=state.size_label))
@@ -1245,22 +1745,25 @@ class MainWindow(QMainWindow):
             note.setObjectName("modelNote")
             note.setWordWrap(True)
             info.addWidget(note)
+            warn = QLabel("")
+            warn.setObjectName("modelWarning")
+            warn.setWordWrap(True)
             if not usable and reason:
-                warn = QLabel(reason)
-                warn.setObjectName("modelWarning")
-                warn.setWordWrap(True)
-                info.addWidget(warn)
+                warn.setText(reason)
+                warn.setVisible(True)
+            else:
+                warn.setVisible(False)
+            info.addWidget(warn)
             row.addLayout(info, stretch=1)
 
             status = StatusPill(state.status_text(), "neutral")
             card.add_header_widget(status)
-            row.addSpacing(6)
 
             progress = QProgressBar()
             progress.setRange(0, 100)
             progress.setValue(0)
             progress.setTextVisible(False)
-            progress.setMaximumWidth(140)
+            progress.setMaximumWidth(110)
             progress.setVisible(False)
             row.addWidget(progress)
 
@@ -1275,18 +1778,129 @@ class MainWindow(QMainWindow):
             row.addWidget(remove)
 
             card.content_layout.addLayout(row)
-            col.addWidget(card)
+            self._tts_models_grid.addWidget(card, idx // 2, idx % 2)
             self._model_cards[spec.key] = {
                 "status": status,
                 "action": action,
                 "remove": remove,
                 "progress": progress,
                 "note": note,
+                "warn": warn,
+                "size": size_label,
                 "card": card,
             }
+        self._tts_models_grid.setColumnStretch(0, 1)
+        self._tts_models_grid.setColumnStretch(1, 1)
+        col.addWidget(self._tts_models_grid_widget)
+
+        # 2-column STT model cards grid
+        self._stt_models_grid_widget = QWidget()
+        self._stt_models_grid = QGridLayout(self._stt_models_grid_widget)
+        self._stt_models_grid.setContentsMargins(0, 0, 0, 0)
+        self._stt_models_grid.setHorizontalSpacing(12)
+        self._stt_models_grid.setVerticalSpacing(12)
+        self._stt_model_cards: dict[str, dict] = {}
+
+        for idx, spec in enumerate(stt_registry.ordered()):
+            usable, reason = stt_registry.availability(
+                spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
+            )
+            subtitle = f"{t(spec.lang_badge)} • {spec.size_label()} • {spec.license}"
+            card = SectionCard(spec.label, subtitle)
+            if not usable:
+                card.setProperty("unavailable", True)
+
+            badges_row = QHBoxLayout()
+            badges_row.setSpacing(5)
+            badges_row.addWidget(self._make_spec_badge(spec.lang_badge, "lang"))
+            badges_row.addWidget(self._make_spec_badge(spec.quality_badge, "metric"))
+            badges_row.addWidget(self._make_spec_badge(spec.hardware_badge, "meta"))
+            badges_row.addWidget(self._make_spec_badge(spec.speed_badge, "meta"))
+            ts_text = f"⏱ {t(spec.timestamp_label)}"
+            badges_row.addWidget(self._make_spec_badge(ts_text, "ts" if spec.timestamps else "meta"))
+            if spec.gated:
+                badges_row.addWidget(self._make_spec_badge("HF Onayı", "warn"))
+            badges_row.addStretch(1)
+            card.content_layout.addLayout(badges_row)
+
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            info = QVBoxLayout()
+            info.setSpacing(3)
+            note = QLabel(t(spec.notice))
+            note.setObjectName("modelNote")
+            note.setWordWrap(True)
+            info.addWidget(note)
+            warn = QLabel("")
+            warn.setObjectName("modelWarning")
+            warn.setWordWrap(True)
+            if not usable and reason:
+                warn.setText(reason)
+                warn.setVisible(True)
+            else:
+                warn.setVisible(False)
+            info.addWidget(warn)
+            row.addLayout(info, stretch=1)
+
+            state = model_manager.stt_state_for(spec.key)
+            if not usable:
+                pill_text = t("CUDA gerekir")
+                pill_tone = "warning"
+            elif state.installed:
+                pill_text = state.status_text()
+                pill_tone = "success"
+            elif spec.gated:
+                pill_text = t("HF Onayı")
+                pill_tone = "warning"
+            else:
+                pill_text = state.status_text()
+                pill_tone = "neutral"
+            status = StatusPill(pill_text, pill_tone)
+            card.add_header_widget(status)
+
+            progress = QProgressBar()
+            progress.setRange(0, 100)
+            progress.setValue(0)
+            progress.setTextVisible(False)
+            progress.setMaximumWidth(100)
+            progress.setVisible(False)
+            row.addWidget(progress)
+
+            btn_install = ActionButton(t("İndir"), variant="primary", size="small", icon_name="download")
+            btn_install.setEnabled(usable and state.download_available and not state.installed)
+            btn_install.clicked.connect(lambda _c=False, key=spec.key: self._on_stt_model_install(key))
+            row.addWidget(btn_install)
+
+            btn_remove = ActionButton(t("Kaldır"), variant="secondary", size="small", icon_name="delete")
+            btn_remove.setEnabled(state.installed)
+            btn_remove.clicked.connect(lambda _c=False, key=spec.key: self._on_stt_model_remove(key))
+            row.addWidget(btn_remove)
+
+            action = ActionButton(t("Seç"), variant="secondary", size="small", icon_name="check")
+            action.setEnabled(usable)
+            action.clicked.connect(lambda _c=False, key=spec.key: self._on_select_stt_model_card(key))
+            row.addWidget(action)
+
+            card.content_layout.addLayout(row)
+            self._stt_models_grid.addWidget(card, idx // 2, idx % 2)
+            self._stt_model_cards[spec.key] = {
+                "card": card,
+                "status": status,
+                "note": note,
+                "warn": warn,
+                "progress": progress,
+                "install": btn_install,
+                "remove": btn_remove,
+                "action": action,
+            }
+        self._stt_models_grid.setColumnStretch(0, 1)
+        self._stt_models_grid.setColumnStretch(1, 1)
+        self._stt_models_grid_widget.setVisible(False)
+        col.addWidget(self._stt_models_grid_widget)
 
         # Model folder + disk status
         folder_card = SectionCard(t("Model klasörü"), t("İndirilen ağırlıklar burada tutulur."))
+        self._bind_card(folder_card, "Model klasörü", "İndirilen ağırlıklar burada tutulur.")
         folder_row = QHBoxLayout()
         folder_row.setSpacing(10)
         from app import paths as app_paths
@@ -1296,6 +1910,7 @@ class MainWindow(QMainWindow):
         self.model_folder_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         folder_row.addWidget(self.model_folder_label, stretch=1)
         self.btn_model_open = ActionButton(t("Klasörü aç"), variant="secondary", size="small", icon_name="folder")
+        self._bind_text(self.btn_model_open.setText, "Klasörü aç")
         self.btn_model_open.clicked.connect(self.on_open_models_folder)
         folder_row.addWidget(self.btn_model_open)
         self.btn_model_refresh = ActionButton(t("Yenile"), variant="ghost", size="small", icon_name="refresh")
@@ -1332,6 +1947,12 @@ class MainWindow(QMainWindow):
             if size:
                 used += size
                 parts.append(f"{spec.label}: {size / 1024 ** 2:.0f} MB")
+        for spec in stt_registry.ordered():
+            root = model_manager.stt_weights_dir(spec.key)
+            size = _dir_size(root) if root.is_dir() else 0
+            if size:
+                used += size
+                parts.append(f"{spec.label}: {size / 1024 ** 2:.0f} MB")
         free = hardware.free_disk_gb()
         head = t("Kullanılan: {mb} MB", mb=f"{used / 1024 ** 2:.0f}")
         if parts:
@@ -1356,6 +1977,11 @@ class MainWindow(QMainWindow):
             usable, reason = engine_registry.availability(
                 spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
             )
+            widgets["card"].set_text(spec.label, engine_registry.capabilities_text(spec))
+            if "size" in widgets:
+                widgets["size"].setText(t("İndirme boyutu: {size}", size=state.size_label))
+            widgets["action"].setText(t("İndir"))
+            widgets["remove"].setText(t("Kaldır"))
             widgets["status"].setText(state.status_text())
             widgets["status"].set_tone(
                 "success" if state.installed else ("warning" if state.partial else "neutral")
@@ -1368,12 +1994,494 @@ class MainWindow(QMainWindow):
             )
             widgets["remove"].setEnabled(state.installed and not spec.bundled and not busy)
             if not usable and reason:
-                widgets["note"].setText(t(reason))
-            elif not state.download_available and state.detail:
-                widgets["note"].setText(t(state.detail))
+                widgets["note"].setText(t(spec.tagline))
+                if "warn" in widgets:
+                    widgets["warn"].setText(reason)
+                    widgets["warn"].setVisible(True)
             else:
-                widgets["note"].setText(t(spec.notice or spec.tagline))
+                if "warn" in widgets:
+                    widgets["warn"].setVisible(False)
+                if not state.download_available and state.detail:
+                    widgets["note"].setText(t(state.detail))
+                else:
+                    widgets["note"].setText(t(spec.notice or spec.tagline))
+        for spec in stt_registry.ordered():
+            sw = getattr(self, "_stt_model_cards", {}).get(spec.key)
+            if not sw:
+                continue
+            state = model_manager.stt_state_for(spec.key)
+            usable, reason = stt_registry.availability(
+                spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
+            )
+            sw["card"].setProperty("unavailable", not usable)
+            self._refresh_widget_style(sw["card"])
+            busy = sw["progress"].isVisible() if "progress" in sw else False
+            if not usable:
+                sw["status"].setText(t("CUDA gerekir"))
+                sw["status"].set_tone("warning")
+                sw["warn"].setText(reason)
+                sw["warn"].setVisible(True)
+            else:
+                sw["warn"].setVisible(False)
+                if state.installed:
+                    sw["status"].setText(state.status_text())
+                    sw["status"].set_tone("success")
+                elif spec.gated:
+                    sw["status"].setText(t("HF Onayı"))
+                    sw["status"].set_tone("warning")
+                else:
+                    sw["status"].setText(state.status_text())
+                    sw["status"].set_tone("neutral")
+            if "install" in sw:
+                sw["install"].setText(t("İndir"))
+                sw["install"].setEnabled(usable and state.download_available and not state.installed and not busy)
+            if "remove" in sw:
+                sw["remove"].setText(t("Kaldır"))
+                sw["remove"].setEnabled(state.installed and not busy)
+            sw["action"].setText(t("Seç"))
+            sw["action"].setEnabled(usable)
+        self._apply_models_filter()
         self._refresh_models_disk_label()
+
+    def _switch_models_category(self, category: str) -> None:
+        self._models_category = "STT" if category == "STT" else "TTS"
+        self._btn_models_tts.setChecked(self._models_category == "TTS")
+        self._btn_models_stt.setChecked(self._models_category == "STT")
+        self._tts_models_grid_widget.setVisible(self._models_category == "TTS")
+        self._stt_models_grid_widget.setVisible(self._models_category == "STT")
+        self._apply_models_filter()
+
+    def _set_models_lang_filter(self, lang_filter: str) -> None:
+        self._models_lang_filter = lang_filter
+        for key, btn in getattr(self, "_models_lang_buttons", {}).items():
+            btn.setChecked(key == lang_filter)
+        self._apply_models_filter()
+
+    def _apply_models_filter(self) -> None:
+        if not hasattr(self, "_model_cards"):
+            return
+        lang_filter = getattr(self, "_models_lang_filter", "ALL")
+        for spec in engine_registry.ordered():
+            widgets = self._model_cards.get(spec.key)
+            if widgets:
+                widgets["card"].setVisible(engine_registry.matches_language_filter(spec, lang_filter))
+        for spec in stt_registry.ordered():
+            widgets = getattr(self, "_stt_model_cards", {}).get(spec.key)
+            if widgets:
+                widgets["card"].setVisible(stt_registry.matches_language_filter(spec, lang_filter))
+
+    def _on_select_stt_model_card(self, key: str) -> None:
+        self._sync_stt_combos(key)
+        self._stt_engine_name = key
+        self._apply_stt_engine_ui_state(key)
+        self._save_current_settings()
+        self._switch_page(0, animate=False)
+        self._switch_production_mode(1)
+        self.status_label.setText(t("Seçili STT modeli: {label}", label=stt_registry.spec(key).label))
+
+    def _on_stt_model_install(self, key: str) -> None:
+        from app import hardware
+
+        widgets = getattr(self, "_stt_model_cards", {}).get(key)
+        spec = stt_registry.spec(key)
+        if widgets is None:
+            return
+        profile = hardware.detect()
+        usable, reason = stt_registry.availability(
+            spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
+        )
+        if not usable:
+            QMessageBox.information(self, t("Bu motor kullanılamaz"), reason)
+            return
+        if self._model_worker is not None and self._model_worker.isRunning():
+            QMessageBox.information(
+                self,
+                t("İndirme sürüyor"),
+                t("Önce süren indirmenin bitmesini bekleyin."),
+            )
+            return
+        extra = (
+            "\n\n" + t("Not: Bu model Hugging Face hesap onayı (HF_TOKEN) gerektirir.")
+            if spec.gated
+            else ""
+        )
+        answer = QMessageBox.question(
+            self,
+            f"{spec.label} indirilsin mi?",
+            f"Toplam indirme: {spec.size_label()}\n\n"
+            + t("İndirme sırasında programı kullanmaya devam edebilirsiniz. ")
+            + t("Durdurursanız kaldığı yerden devam eder.")
+            + extra,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        widgets["progress"].setValue(0)
+        widgets["progress"].setVisible(True)
+        widgets["install"].setEnabled(False)
+        widgets["status"].setText(t("İndiriliyor…"))
+        widgets["status"].set_tone("info")
+        self.btn_model_cancel.setVisible(True)
+        self.status_label.setText(t("{label} indiriliyor…", label=spec.label))
+
+        worker = SttModelInstallWorker(key, parent=self)
+        worker.progress.connect(self._on_stt_model_progress)
+        worker.message.connect(self._on_model_message)
+        worker.ok.connect(self._on_stt_model_installed)
+        worker.failed.connect(self._on_stt_model_failed)
+        worker.cancelled.connect(self._on_stt_model_cancelled)
+        worker.finished.connect(self._on_model_worker_finished)
+        self._model_worker = worker
+        worker.start()
+
+    def _on_stt_model_progress(self, done: int, total: int, speed: float, remaining: float) -> None:
+        for widgets in getattr(self, "_stt_model_cards", {}).values():
+            prog = widgets.get("progress")
+            if prog is not None and prog.isVisible():
+                if total > 0:
+                    prog.setRange(0, 100)
+                    prog.setValue(int(done * 100 / total))
+                    widgets["status"].setText(f"%{done * 100 / total:.0f}")
+                else:
+                    prog.setRange(0, 0)
+                    widgets["status"].setText(t("İndiriliyor…"))
+                break
+        if total > 0:
+            text = t("İndiriliyor: {done} / {total}", done=format_bytes(done), total=format_bytes(total))
+            if speed > 0:
+                text += f" · {format_bytes(int(speed))}/sn"
+            if remaining:
+                text += f" · kalan ~{int(remaining // 60)}:{int(remaining % 60):02d}"
+            self.status_label.setText(text)
+
+    def _on_stt_model_installed(self, key: str, _detail: str) -> None:
+        self.btn_model_cancel.setVisible(False)
+        widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
+        if "progress" in widgets:
+            widgets["progress"].setVisible(False)
+            widgets["progress"].setRange(0, 100)
+        self._refresh_models_page()
+        self.status_label.setText(t("{label} kuruldu.", label=stt_registry.spec(key).label))
+
+    def _on_stt_model_failed(self, key: str, message: str) -> None:
+        self.btn_model_cancel.setVisible(False)
+        widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
+        if "progress" in widgets:
+            widgets["progress"].setVisible(False)
+        self._refresh_models_page()
+        self.status_label.setText(t("İndirme tamamlanamadı."))
+        self._show_error(t("İndirme hatası"), message)
+
+    def _on_stt_model_cancelled(self, key: str) -> None:
+        self.btn_model_cancel.setVisible(False)
+        widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
+        if "progress" in widgets:
+            widgets["progress"].setVisible(False)
+        self._refresh_models_page()
+        self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
+
+    def _on_stt_model_remove(self, key: str) -> None:
+        from app import model_manager
+
+        spec = stt_registry.spec(key)
+        answer = QMessageBox.question(
+            self,
+            t("{label} kaldırılsın mı?", label=spec.label),
+            t("İndirilen STT model ağırlıkları silinecek.\n\n")
+            + t("Geçmiş kayıtlarınız ve ayarlarınız korunur."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            model_manager.remove_stt_engine(key)
+        except Exception as exc:
+            self._show_error(t("Kaldırılamadı"), str(exc))
+            return
+        self._refresh_models_page()
+        self.status_label.setText(t("{label} kaldırıldı.", label=spec.label))
+
+    # ---- STT engine & workflow ----------------------------------------------
+
+    def _populate_stt_engine_combo(self) -> None:
+        from app import hardware
+
+        profile = hardware.detect()
+        for attr in ("stt_engine_combo", "stt_generate_engine_combo"):
+            combo = getattr(self, attr, None)
+            if combo is None:
+                continue
+            combo.blockSignals(True)
+            combo.clear()
+            for spec in stt_registry.ordered():
+                ok, reason = stt_registry.availability(
+                    spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
+                )
+                label = f"{spec.label} ({t(spec.lang_badge)})"
+                combo.addItem(label, spec.key)
+                idx = combo.count() - 1
+                tip_parts = [
+                    f"{t(spec.quality_badge)} · {t(spec.speed_badge)}",
+                    f"⏱ {t(spec.timestamp_label)} · {spec.size_label()} · {spec.license}",
+                    t(spec.notice),
+                ]
+                if reason:
+                    tip_parts.append(reason)
+                combo.setItemData(idx, "\n".join(tip_parts), Qt.ItemDataRole.ToolTipRole)
+                if not ok:
+                    item = combo.model().item(idx)
+                    if item is not None:
+                        item.setEnabled(False)
+            sel = combo.findData(self._stt_engine_name)
+            if sel >= 0:
+                combo.setCurrentIndex(sel)
+            combo.blockSignals(False)
+
+    def _sync_stt_combos(self, key: str) -> None:
+        for attr in ("stt_engine_combo", "stt_generate_engine_combo"):
+            combo = getattr(self, attr, None)
+            if combo is None:
+                continue
+            idx = combo.findData(key)
+            if idx >= 0:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(idx)
+                combo.blockSignals(False)
+
+    def _on_stt_engine_changed(self, _index: int = 0) -> None:
+        if not hasattr(self, "stt_engine_combo"):
+            return
+        self._switch_stt_engine(self.stt_engine_combo.currentData())
+
+    def _on_stt_generate_engine_changed(self, _index: int = 0) -> None:
+        if not hasattr(self, "stt_generate_engine_combo"):
+            return
+        self._switch_stt_engine(self.stt_generate_engine_combo.currentData())
+
+    def _switch_stt_engine(self, key: str | None) -> None:
+        if key not in stt_registry.keys():
+            return
+        self._stt_engine_name = key
+        self._sync_stt_combos(key)
+        self._apply_stt_engine_ui_state(key)
+        self._save_current_settings()
+
+    def _on_stt_settings_lang_changed(self, _index: int = 0) -> None:
+        if hasattr(self, "stt_live_lang_combo") and hasattr(self, "stt_language_combo"):
+            val = self.stt_language_combo.currentData()
+            idx = self.stt_live_lang_combo.findData(val)
+            if idx >= 0:
+                self.stt_live_lang_combo.blockSignals(True)
+                self.stt_live_lang_combo.setCurrentIndex(idx)
+                self.stt_live_lang_combo.blockSignals(False)
+
+    def _on_stt_live_lang_changed(self, _index: int = 0) -> None:
+        if hasattr(self, "stt_language_combo") and hasattr(self, "stt_live_lang_combo"):
+            val = self.stt_live_lang_combo.currentData()
+            idx = self.stt_language_combo.findData(val)
+            if idx >= 0:
+                self.stt_language_combo.blockSignals(True)
+                self.stt_language_combo.setCurrentIndex(idx)
+                self.stt_language_combo.blockSignals(False)
+
+    def _on_stt_timestamps_toggled(self, checked: bool) -> None:
+        spec = stt_registry.spec(self._stt_engine_name)
+        if spec.timestamps:
+            self._stt_timestamps_pref = bool(checked)
+        self._apply_stt_engine_ui_state(self._stt_engine_name)
+
+    def _apply_stt_engine_ui_state(self, key: str) -> None:
+        spec = stt_registry.spec(key)
+        if hasattr(self, "stt_timestamps_cb"):
+            self.stt_timestamps_cb.blockSignals(True)
+            if spec.timestamps:
+                self.stt_timestamps_cb.setEnabled(True)
+                self.stt_timestamps_cb.setChecked(bool(self._stt_timestamps_pref))
+            else:
+                self.stt_timestamps_cb.setChecked(False)
+                self.stt_timestamps_cb.setEnabled(False)
+            self.stt_timestamps_cb.blockSignals(False)
+        if hasattr(self, "stt_timestamps_note"):
+            if spec.timestamps:
+                self.stt_timestamps_note.setText(
+                    t("Açıkken cümle/parça zaman damgaları üretilir; SRT ve VTT dışa aktarımı açılır.")
+                )
+            else:
+                self.stt_timestamps_note.setText(
+                    t("Bu model zaman damgası üretmez; ayar otomatik kilitlendi.")
+                )
+        if hasattr(self, "stt_ts_status_pill"):
+            if not spec.timestamps:
+                self.stt_ts_status_pill.setText(t("Bu modelde yok"))
+                self.stt_ts_status_pill.set_tone("neutral")
+            elif self._stt_timestamps_pref:
+                self.stt_ts_status_pill.setText(t("Açık"))
+                self.stt_ts_status_pill.set_tone("success")
+            else:
+                self.stt_ts_status_pill.setText(t("Kapalı"))
+                self.stt_ts_status_pill.set_tone("neutral")
+
+    def on_stt_select_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            t("Ses veya video dosyası seç"),
+            "",
+            "Audio / Video (*.wav *.mp3 *.flac *.ogg *.opus *.m4a *.mp4 *.mkv *.webm);;All (*.*)",
+        )
+        if not path:
+            return
+        self._stt_audio_path = path
+        self.stt_file_label.setText(Path(path).name)
+        self.stt_file_label.setToolTip(path)
+        self.status_label.setText(t("Seçili dosya: {name}", name=Path(path).name))
+
+    def on_stt_toggle_record(self) -> None:
+        from app.audio_recorder import MicRecorder
+
+        if self._mic_recorder is None:
+            self._mic_recorder = MicRecorder()
+
+        if self._mic_recorder.is_recording:
+            self._mic_timer.stop()
+            try:
+                wav_path = self._mic_recorder.stop(Path(self.output_dir) / "recordings")
+            except Exception as exc:
+                self.btn_stt_record.setText(t("Mikrofondan Kaydet"))
+                self.stt_record_timer_label.setText("")
+                self._show_error(t("Mikrofon hatası"), str(exc))
+                return
+            self.btn_stt_record.setText(t("Mikrofondan Kaydet"))
+            self.stt_record_timer_label.setText("")
+            self._stt_audio_path = str(wav_path)
+            self.stt_file_label.setText(wav_path.name)
+            self.stt_file_label.setToolTip(str(wav_path))
+            self.status_label.setText(t("Mikrofon kaydı hazır: {name}", name=wav_path.name))
+            return
+
+        try:
+            self._mic_recorder.start()
+        except Exception as exc:
+            self._show_error(t("Mikrofon hatası"), str(exc))
+            return
+        self.btn_stt_record.setText(t("Kaydı Durdur"))
+        self.stt_record_timer_label.setText("● 00:00")
+        self._mic_timer.start()
+        self.status_label.setText(t("Mikrofon kaydı sürüyor…"))
+
+    def _update_mic_timer(self) -> None:
+        if self._mic_recorder is None or not self._mic_recorder.is_recording:
+            self._mic_timer.stop()
+            return
+        secs = int(self._mic_recorder.elapsed_seconds)
+        self.stt_record_timer_label.setText(f"● {secs // 60:02d}:{secs % 60:02d}")
+
+    def on_transcribe(self) -> bool:
+        if not self._stt_audio_path:
+            QMessageBox.warning(self, t("Uyarı"), t("Önce bir ses veya video dosyası seçin."))
+            return False
+        if self._stt_worker and self._stt_worker.isRunning():
+            QMessageBox.information(self, t("İşlem sürüyor"), t("Devam eden dönüştürme bitmeden yenisi başlatılamaz."))
+            return False
+        spec = stt_registry.spec(self._stt_engine_name)
+        lang = self.stt_live_lang_combo.currentData() if hasattr(self, "stt_live_lang_combo") else "auto"
+        use_ts = bool(spec.timestamps and self._stt_timestamps_pref)
+        self.btn_transcribe.set_busy(True, t("Çevriliyor"))
+        self.status_label.setText(t("{label} ile yazıya çevriliyor…", label=spec.label))
+        worker = TranscribeWorker(
+            self._stt_engine_name,
+            self._stt_audio_path,
+            language=lang,
+            timestamps=use_ts,
+            parent=self,
+        )
+        self._stt_worker = worker
+        worker.status.connect(self.status_label.setText)
+        worker.finished_ok.connect(self._on_stt_done)
+        worker.failed.connect(self._on_stt_failed)
+        worker.finished.connect(self._on_stt_worker_finished)
+        worker.start()
+        return True
+
+    def _on_stt_done(self, result) -> None:
+        from datetime import datetime
+        from stt_engine import format_txt
+
+        self._stt_result = result
+        has_ts = bool(getattr(result, "has_timestamps", False))
+        self.stt_output_edit.setPlainText(format_txt(result, include_timestamps=has_ts))
+        self.btn_stt_save_srt.setEnabled(has_ts)
+        self.btn_stt_save_vtt.setEnabled(has_ts)
+        dur_sec = float(getattr(result, "duration_sec", 0.0) or 0.0)
+        entry = {
+            "kind": "stt",
+            "path": self._stt_audio_path or "",
+            "name": os.path.basename(self._stt_audio_path) if self._stt_audio_path else "stt",
+            "text": getattr(result, "text", ""),
+            "duration": f"{int(round(dur_sec))} sn" if dur_sec > 0 else "—",
+            "engine": getattr(result, "engine_key", self._stt_engine_name),
+            "language_id": getattr(result, "language", "auto"),
+            "has_timestamps": has_ts,
+            "ts": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+        self.history.append(entry)
+        self.history = self.history[-100:]
+        save_history(self.history)
+        self._refresh_history_list()
+        self.status_label.setText(t("Sesten yazıya dönüştürme tamamlandı."))
+
+    def _on_stt_failed(self, message: str) -> None:
+        self.status_label.setText(t("Dönüştürme tamamlanamadı."))
+        self._show_error(t("STT hatası"), message)
+
+    def _on_stt_worker_finished(self) -> None:
+        self.btn_transcribe.set_busy(False)
+        worker = self.sender()
+        if self._stt_worker is worker:
+            self._stt_worker = None
+        if worker is not None:
+            worker.deleteLater()
+
+    def on_stt_copy(self) -> None:
+        text = self.stt_output_edit.toPlainText()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.status_label.setText(t("Metin panoya kopyalandı."))
+
+    def on_stt_save(self, fmt: str) -> None:
+        from stt_engine import TranscriptResult, format_json, format_srt, format_txt, format_vtt
+
+        result = self._stt_result
+        if result is None:
+            raw_text = self.stt_output_edit.toPlainText().strip()
+            if not raw_text:
+                QMessageBox.warning(self, t("Uyarı"), t("Kaydedilecek metin yok."))
+                return
+            result = TranscriptResult(text=raw_text, engine_key=self._stt_engine_name)
+        fmt = fmt.lower()
+        if fmt == "srt":
+            content = format_srt(result)
+            filt = "SubRip (*.srt)"
+        elif fmt == "vtt":
+            content = format_vtt(result)
+            filt = "WebVTT (*.vtt)"
+        elif fmt == "json":
+            content = format_json(result)
+            filt = "JSON (*.json)"
+        else:
+            content = format_txt(result, include_timestamps=bool(self._stt_timestamps_pref and result.has_timestamps))
+            filt = "Text (*.txt)"
+        save_path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("Çıktıyı kaydet"),
+            f"transcript.{fmt}",
+            filt,
+        )
+        if not save_path:
+            return
+        Path(save_path).write_text(content, encoding="utf-8")
+        self.status_label.setText(t("Çıktı kaydedildi: {name}", name=Path(save_path).name))
 
     def on_open_models_folder(self) -> None:
         from app import paths as app_paths
@@ -1529,12 +2637,7 @@ class MainWindow(QMainWindow):
         # If the active engine was removed, fall back to the safe one.
         if self._engine_name == engine:
             self._engine_name = engine_registry.DEFAULT_ENGINE
-            if hasattr(self, "engine_combo"):
-                index = self.engine_combo.findData(engine_registry.DEFAULT_ENGINE)
-                if index >= 0:
-                    self.engine_combo.blockSignals(True)
-                    self.engine_combo.setCurrentIndex(index)
-                    self.engine_combo.blockSignals(False)
+            self._sync_engine_combos(engine_registry.DEFAULT_ENGINE)
             self._apply_engine_ui_state(self._engine_name)
             self._init_engine_async()
         self._refresh_models_page()
@@ -1685,17 +2788,8 @@ class MainWindow(QMainWindow):
 
     # ---- engine selection -----------------------------------------------------
 
-    def _populate_engine_combo(self):
-        """Motor kutusunu kayıttan doldur; donanıma uymayan öğeyi kilitle.
-
-        Kullanıcı VoxCPM2'yi CUDA'sız bir makinede göremez demek yanlış olur:
-        görmeli ki "neden yok" sorusu doğmasın. Bu yüzden liste tamdır ama
-        uygun olmayan öğe gri ve seçilemez; gerekçe tooltip'te yazar.
-        """
-        from app import hardware
-
-        profile = hardware.detect()
-        combo = self.engine_combo
+    def _populate_engine_combo_widget(self, combo: QComboBox, profile) -> None:
+        combo.blockSignals(True)
         combo.clear()
         for spec in engine_registry.ordered():
             ok, reason = engine_registry.availability(
@@ -1716,18 +2810,55 @@ class MainWindow(QMainWindow):
                 item = combo.model().item(index)
                 if item is not None:
                     item.setEnabled(False)
+        selected_idx = combo.findData(self._engine_name)
+        if selected_idx >= 0:
+            combo.setCurrentIndex(selected_idx)
         combo.setToolTip(
             t("Motor değişince model arka planda yeniden yüklenir.\n") +
             t("Gri öğeler bu bilgisayarda çalışamaz; nedeni üzerine gelince görünür.")
         )
+        combo.blockSignals(False)
+
+    def _populate_engine_combo(self):
+        """Motor kutularını kayıttan doldur; donanıma uymayan öğeyi kilitle."""
+        from app import hardware
+
+        profile = hardware.detect()
+        for attr in ("engine_combo", "generate_engine_combo"):
+            combo = getattr(self, attr, None)
+            if combo is not None:
+                self._populate_engine_combo_widget(combo, profile)
+
+    def _sync_engine_combos(self, engine_key: str) -> None:
+        """Üretim ve Ayarlar motor kutularını sinyal tetiklemeden eşitle."""
+        for attr in ("engine_combo", "generate_engine_combo"):
+            combo = getattr(self, attr, None)
+            if combo is None:
+                continue
+            index = combo.findData(engine_key)
+            if index >= 0:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(index)
+                combo.blockSignals(False)
 
     def _on_engine_changed(self, _index: int = 0):
         """Ayarlar'daki motor değişti: arayüzü uygula ve motoru yeniden yükle."""
         if not hasattr(self, "engine_combo"):
             return
-        name = self.engine_combo.currentData()
-        if name not in engine_registry.keys() or name == self._engine_name:
+        self._switch_engine(self.engine_combo.currentData())
+
+    def _on_generate_engine_changed(self, _index: int = 0):
+        """Üretim sayfasındaki motor değişti: Ayarlar ile senkronize et ve yükle."""
+        if not hasattr(self, "generate_engine_combo"):
             return
+        self._switch_engine(self.generate_engine_combo.currentData())
+
+    def _switch_engine(self, name: str | None) -> bool:
+        if name not in engine_registry.keys():
+            return False
+        if name == self._engine_name:
+            self._sync_engine_combos(self._engine_name)
+            return True
         spec = engine_registry.spec(name)
         from app import hardware
 
@@ -1738,7 +2869,7 @@ class MainWindow(QMainWindow):
         if not ok:
             QMessageBox.information(self, t("Bu motor kullanılamaz"), reason)
             self._revert_engine_combo()
-            return
+            return False
         if self._synth_worker and self._synth_worker.isRunning():
             QMessageBox.information(
                 self,
@@ -1746,23 +2877,21 @@ class MainWindow(QMainWindow):
                 t("Motor değiştirmek için süren üretimin bitmesini bekleyin."),
             )
             self._revert_engine_combo()
-            return
+            return False
         if spec.single_language:
             # Single-language engine: keep it to restore the language on exit.
             self._chatterbox_language_id = self.language_combo.currentData() or "tr"
         self._engine_name = name
+        self._sync_engine_combos(name)
         self._apply_engine_ui_state(name)
         self._save_current_settings()
         self.status_label.setText(t("Ses motoru değiştiriliyor..."))
         self._init_engine_async()
+        return True
 
     def _revert_engine_combo(self):
-        """Seçiciyi geçerli motora geri al (sinyal tetiklemeden)."""
-        index = self.engine_combo.findData(self._engine_name)
-        if index >= 0:
-            self.engine_combo.blockSignals(True)
-            self.engine_combo.setCurrentIndex(index)
-            self.engine_combo.blockSignals(False)
+        """Seçicileri geçerli motora geri al (sinyal tetiklemeden)."""
+        self._sync_engine_combos(self._engine_name)
 
     def _on_language_changed(self, _index: int = 0):
         """Dil tercihini izle (tek dilli motorda dil kilitlidir)."""
@@ -1837,17 +2966,21 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_engine_combo_enabled(self, busy: bool | None = None):
-        """Motor seçici yalnız boştayken ve yükleme bitince kullanılabilir."""
-        if not hasattr(self, "engine_combo"):
-            return
+        """Motor seçiciler yalnız boştayken ve yükleme bitince kullanılabilir."""
         if busy is None:
             busy = bool(self._synth_worker and self._synth_worker.isRunning())
-        self.engine_combo.setEnabled(not busy and not self._engine_loading)
+        enabled = not busy and not self._engine_loading
+        for attr in ("engine_combo", "generate_engine_combo"):
+            combo = getattr(self, attr, None)
+            if combo is not None:
+                combo.setEnabled(enabled)
 
     # ---- engine lifecycle ---------------------------------------------
 
     def _init_engine_async(self):
         """Model yükleme uzun sürebilir; ayrı thread."""
+        self._loader_seq += 1
+        seq = self._loader_seq
         self._engine_loading = True
         self._refresh_engine_combo_enabled(busy=False)
         self._model_dialog = ModelLoadDialog(self)
@@ -1855,12 +2988,13 @@ class MainWindow(QMainWindow):
         self._model_dialog.add_status(t("Uygulama açıldı. {label} hazırlanıyor.", label=spec.label))
         self._model_dialog.show()
 
-        self._loader = EngineLoader(engine_name=self._engine_name)
-        self._loader.status.connect(self._on_engine_status)
-        self._loader.ok.connect(self._on_engine_ready)
-        self._loader.fail.connect(self._on_engine_failed)
-        self._loader.start()
-        self._loader.finished.connect(self._on_background_worker_finished)
+        loader = EngineLoader(engine_name=self._engine_name)
+        self._loader = loader
+        loader.status.connect(lambda message, s=seq: self._on_engine_status(message) if s == self._loader_seq else None)
+        loader.ok.connect(lambda engine, s=seq: self._on_engine_ready(engine) if s == self._loader_seq else None)
+        loader.fail.connect(lambda msg, s=seq: self._on_engine_failed(msg) if s == self._loader_seq else None)
+        loader.finished.connect(self._on_background_worker_finished)
+        loader.start()
 
     def _on_engine_status(self, message: str):
         self.status_label.setText(message)
@@ -1873,6 +3007,7 @@ class MainWindow(QMainWindow):
         self.engine = engine
         self._engine_loading = False
         self._engine_name = getattr(engine, "engine_name", self._engine_name)
+        self._sync_engine_combos(self._engine_name)
         self._apply_engine_ui_state(self._engine_name)
         self._refresh_engine_combo_enabled(busy=False)
         display = getattr(engine, "display_name", type(engine.engine).__name__)
@@ -1888,6 +3023,7 @@ class MainWindow(QMainWindow):
 
     def _on_engine_failed(self, msg: str):
         message = t("Motor yüklenemedi:\n{msg}", msg=msg)
+        self.engine = None
         self._engine_loading = False
         self._refresh_engine_combo_enabled(busy=False)
         self.status_label.setText(t("Motor yüklenemedi."))
@@ -1929,14 +3065,18 @@ class MainWindow(QMainWindow):
             self._save_before_close()
             event.ignore()
             self.hide()
+            self._notify_minimized_to_tray()
             return
         if self._close_finalized:
+            if getattr(self, "_mic_recorder", None) is not None and self._mic_recorder.is_recording:
+                self._mic_timer.stop()
+                self._mic_recorder.abort()
             self._settings_saved_on_close = False
             self._save_before_close()
             audio_player.stop()
             event.accept()
             return
-        workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker]
+        workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker, self._stt_worker]
         running = any(worker and worker.isRunning() for worker in workers)
         if self._update_worker is not None and self._update_worker.isRunning() \
                 and not self._close_requested:
@@ -1984,7 +3124,7 @@ class MainWindow(QMainWindow):
 
     def _on_background_worker_finished(self):
         if self._close_requested:
-            workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker]
+            workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker, self._stt_worker]
             if not any(worker and worker.isRunning() for worker in workers):
                 self._close_finalized = True
                 self.close()
@@ -2147,20 +3287,57 @@ class MainWindow(QMainWindow):
         self._chatterbox_language_id = str(
             settings.get("chatterbox_language_id") or settings.get("language_id", "tr")
         )
-        if hasattr(self, "engine_combo"):
-            engine_index = self.engine_combo.findData(engine)
-            if engine_index >= 0:
-                self.engine_combo.blockSignals(True)
-                self.engine_combo.setCurrentIndex(engine_index)
-                self.engine_combo.blockSignals(False)
+        self._sync_engine_combos(engine)
         self._apply_engine_ui_state(engine)
+
+        # STT saved settings
+        stt_key = str(settings.get("stt_engine", stt_registry.DEFAULT_STT_ENGINE))
+        if stt_key not in stt_registry.keys():
+            stt_key = stt_registry.DEFAULT_STT_ENGINE
+        self._stt_engine_name = stt_key
+        self._stt_timestamps_pref = bool(settings.get("stt_timestamps", True))
+        self._sync_stt_combos(stt_key)
+        stt_lang = str(settings.get("stt_language", "auto"))
+        for attr in ("stt_language_combo", "stt_live_lang_combo"):
+            combo = getattr(self, attr, None)
+            if combo is not None:
+                idx = combo.findData(stt_lang)
+                if idx >= 0:
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(idx)
+                    combo.blockSignals(False)
+        stt_fmt = str(settings.get("stt_output_format", "txt"))
+        if hasattr(self, "stt_format_combo"):
+            idx = self.stt_format_combo.findData(stt_fmt)
+            if idx >= 0:
+                self.stt_format_combo.setCurrentIndex(idx)
+        self._apply_stt_engine_ui_state(stt_key)
 
         self.update_settings_summary()
 
     def _save_current_settings(self):
         if not hasattr(self, "language_combo"):
             return
-        save_settings(self._current_ui_settings())
+        merged = dict(self.settings or {})
+        merged.update(self._current_ui_settings())
+        self.settings = merged
+        save_settings(merged)
+
+    def on_save_settings_clicked(self) -> None:
+        """Ayarları kaydet, gerekiyorsa seçili motoru yükle ve onay şeridi göster."""
+        self._save_current_settings()
+        selected_engine = self.engine_combo.currentData() if hasattr(self, "engine_combo") else self._engine_name
+        active_engine = getattr(self.engine, "engine_name", None)
+        if selected_engine in engine_registry.keys() and selected_engine != active_engine and not self._engine_loading:
+            if selected_engine != self._engine_name:
+                self._switch_engine(selected_engine)
+            else:
+                self._sync_engine_combos(selected_engine)
+                self._init_engine_async()
+        self.update_settings_summary()
+        self.status_label.setText(t("Ayarlar kaydedildi."))
+        if hasattr(self, "save_banner") and self.save_banner is not None:
+            self.save_banner.show_saved(t("Ayarlar kaydedildi"))
 
     def _set_option(self, key: str, value) -> None:
         """Tek bir ayarı kaydet (ortak masaüstü seçenekleri için)."""
@@ -2206,11 +3383,7 @@ class MainWindow(QMainWindow):
             return
         spec = engine_registry.spec(engine)
         state = model_manager.state_for(spec.key)
-        index = self.engine_combo.findData(spec.key)
-        if index >= 0:
-            self.engine_combo.blockSignals(True)
-            self.engine_combo.setCurrentIndex(index)
-            self.engine_combo.blockSignals(False)
+        self._sync_engine_combos(spec.key)
         if state.installed:
             self._engine_name = spec.key
             self._apply_engine_ui_state(spec.key)
@@ -2279,6 +3452,30 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.close()
 
+    def _notify_minimized_to_tray(self) -> None:
+        """Tepsiye küçüldüğünde sesli sistem bildirimi göster."""
+        tray = getattr(self, "_tray_icon", None)
+        if tray is not None and tray.isVisible():
+            try:
+                tray.showMessage(
+                    DISPLAY_NAME,
+                    t("Voxora Studio sistem tepsisine küçültüldü. Arka planda çalışmaya devam ediyor."),
+                    QSystemTrayIcon.MessageIcon.Information,
+                    4000,
+                )
+            except (AttributeError, RuntimeError):
+                log.debug("Tepsi bildirimi gösterilemedi", exc_info=True)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            import sys
+
+            if sys.platform == "win32":
+                try:
+                    import winsound
+
+                    winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                except Exception:
+                    log.debug("Tepsi bildirim sesi çalınamadı", exc_info=True)
+
     def _should_minimize_to_tray(self) -> bool:
         """Kapatma olayında pencereyi gizlemeli miyiz?
 
@@ -2311,6 +3508,11 @@ class MainWindow(QMainWindow):
             "mp3_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_MP3, DEFAULT_MP3_BITRATE),
             "opus_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_OPUS, DEFAULT_OPUS_BITRATE),
             "theme": self.theme_combo.currentData() if hasattr(self, "theme_combo") else "dark",
+            "ui_language": ui_language(),
+            "stt_engine": self._stt_engine_name,
+            "stt_language": self.stt_language_combo.currentData() if hasattr(self, "stt_language_combo") else "auto",
+            "stt_timestamps": bool(self._stt_timestamps_pref),
+            "stt_output_format": self.stt_format_combo.currentData() if hasattr(self, "stt_format_combo") else "txt",
             "production_count": self.production_count,
             "output_dir": self.output_dir,
             "compress_output_dir": self.compress_output_dir if hasattr(self, "compress_output_dir") else None,
@@ -2693,6 +3895,12 @@ class MainWindow(QMainWindow):
         text = unicodedata.normalize("NFKD", (value or "").casefold())
         return "".join(ch for ch in text if not unicodedata.combining(ch)).replace(t("ı"), "i")
 
+    def _set_history_kind_filter(self, kind: str) -> None:
+        self._history_kind_filter = kind
+        for key, btn in getattr(self, "_history_kind_buttons", {}).items():
+            btn.setChecked(key == kind)
+        self._refresh_history_list()
+
     def _history_matches(self, item: dict, query_key: str) -> bool:
         """Liste, seçim ve toplu silme aynı süzme kuralını kullanır."""
         return (
@@ -2700,37 +3908,52 @@ class MainWindow(QMainWindow):
             or query_key in self._history_search_key(item.get("text") or "")
         )
 
+    def _filtered_history_items(self) -> list[dict]:
+        q = self._history_search_key(self._history_query.strip())
+        kind_filter = getattr(self, "_history_kind_filter", "ALL")
+        items = []
+        for item in reversed(self.history[-100:]):
+            kind = str(item.get("kind") or "tts").lower()
+            if kind_filter != "ALL" and kind != kind_filter:
+                continue
+            if q and not self._history_matches(item, q):
+                continue
+            items.append(item)
+        return items
+
     def _refresh_history_list(self):
         if not hasattr(self, "history_list"):
             return
         self.history_list.clear()
-        q = self._history_search_key(self._history_query.strip())
-        for item in reversed(self.history[-100:]):
+        for item in self._filtered_history_items():
+            kind = str(item.get("kind") or "tts").lower()
+            tag = "[STT] " if kind == "stt" else ""
             name = item.get("name") or os.path.basename(item.get("path", "ses"))
             duration = item.get("duration", "?")
             file_path = item.get("path", "")
-            exists = "" if os.path.exists(file_path) else f" [{t('dosya yok')}]"
-            if q and not self._history_matches(item, q):
-                continue
+            exists = "" if (not file_path or os.path.exists(file_path)) else f" [{t('dosya yok')}]"
             extra = []
-            if item.get("preset"):
+            if kind == "stt" and item.get("engine"):
+                extra.append(stt_registry.spec(item["engine"]).label)
+            elif item.get("preset"):
                 extra.append(item["preset"])
             if item.get("speed") is not None:
                 extra.append(f"{item['speed']:.2f}x")
             info = f" [{' • '.join(extra)}]" if extra else ""
-            self.history_list.addItem(f"{name} - {duration}{info}{exists}")
+            self.history_list.addItem(f"{tag}{name} - {duration}{info}{exists}")
 
     def _on_history_selection_changed(self):
         item = self._selected_history_item()
         has_selection = item is not None
+        is_stt = bool(item and str(item.get("kind") or "tts").lower() == "stt")
         for btn in (
-            self.btn_regenerate_history,
             self.btn_restore_history,
             self.btn_play_history,
             self.btn_open_history,
             self.btn_delete_history,
         ):
             btn.setEnabled(has_selection)
+        self.btn_regenerate_history.setEnabled(has_selection and not is_stt)
         self.btn_bulk_delete_history.setEnabled(bool(self.history))
         if item is None:
             self._history_detail_name.setText(t("Kayıt seçilmedi"))
@@ -2738,17 +3961,31 @@ class MainWindow(QMainWindow):
             self._history_detail_wave.clear()
             return
         name = item.get("name") or os.path.basename(item.get("path", "ses"))
+        if is_stt:
+            name = f"[STT] {name}"
         self._history_detail_name.setText(name)
-        exists = os.path.exists(item.get("path", ""))
-        rows = [
-            (t("Süre"), item.get("duration", "?")),
-            (t("Ayarlar"), " • ".join(p for p in (
-                item.get("preset"), item.get("language_id"),
-                f"{item['speed']:.2f}x" if item.get("speed") is not None else None,
-            ) if p)),
-            (t("Tarih"), item.get("ts", "—")),
-            (t("Dosya"), item.get("path", "—") + ("" if exists else f"  ({t('dosya yok')})")),
-        ]
+        path_val = item.get("path", "")
+        exists = os.path.exists(path_val) if path_val else False
+        if is_stt:
+            engine_lbl = stt_registry.spec(item.get("engine", "")).label if item.get("engine") else "—"
+            snippet = (item.get("text") or "")[:240]
+            rows = [
+                (t("Tür"), "STT"),
+                (t("Model"), engine_lbl),
+                (t("Süre"), item.get("duration", "—")),
+                (t("Tarih"), item.get("ts", "—")),
+                (t("Metin"), snippet or "—"),
+            ]
+        else:
+            rows = [
+                (t("Süre"), item.get("duration", "?")),
+                (t("Ayarlar"), " • ".join(p for p in (
+                    item.get("preset"), item.get("language_id"),
+                    f"{item['speed']:.2f}x" if item.get("speed") is not None else None,
+                ) if p)),
+                (t("Tarih"), item.get("ts", "—")),
+                (t("Dosya"), (path_val or "—") + ("" if exists else f"  ({t('dosya yok')})")),
+            ]
         self._history_detail_meta.setText(
             "<br>".join(f"<b>{k}:</b> {v}" for k, v in rows if v))
         self._history_detail_wave.clear()
@@ -2757,10 +3994,7 @@ class MainWindow(QMainWindow):
         row = self.history_list.currentRow()
         if row < 0:
             return None
-        q = self._history_search_key(self._history_query.strip())
-        items = list(reversed(self.history[-100:]))
-        if q:
-            items = [it for it in items if self._history_matches(it, q)]
+        items = self._filtered_history_items()
         if row >= len(items):
             return None
         return items[row]
@@ -2796,6 +4030,12 @@ class MainWindow(QMainWindow):
         text = item.get("text", "")
         if not text:
             QMessageBox.information(self, "Metin yok", t("Bu geçmiş kaydında geri alınacak metin bulunamadı."))
+            return
+        if str(item.get("kind") or "tts").lower() == "stt":
+            self.stt_output_edit.setPlainText(text)
+            self._switch_page(0, animate=False)
+            self._switch_production_mode(1)
+            self.status_label.setText(t("Geçmişteki metin STT alanına alındı."))
             return
         self.text_edit.setPlainText(text)
         self.status_label.setText(t("Geçmişteki metin üretim alanına alındı."))
@@ -3005,10 +4245,7 @@ class MainWindow(QMainWindow):
         # Speech engine (preview; real load last)
         engine_index = self.engine_combo.findData(DEFAULT_ENGINE)
         engine_changed = bool(engine_index >= 0 and self.engine_combo.currentData() != DEFAULT_ENGINE)
-        if engine_index >= 0:
-            self.engine_combo.blockSignals(True)
-            self.engine_combo.setCurrentIndex(engine_index)
-            self.engine_combo.blockSignals(False)
+        self._sync_engine_combos(DEFAULT_ENGINE)
         self._chatterbox_language_id = "tr"
         self._apply_engine_ui_state(DEFAULT_ENGINE)
         # Output dir
@@ -3303,6 +4540,15 @@ class MainWindow(QMainWindow):
             return False
         if not self.engine:
             QMessageBox.warning(self, t("Uyarı"), t("Motor henüz hazır değil."))
+            return False
+        if getattr(self.engine, "engine_name", self._engine_name) != self._engine_name:
+            QMessageBox.warning(
+                self,
+                t("Uyarı"),
+                t("Seçili ses motoru henüz yüklenmedi; motor yeniden hazırlanıyor."),
+            )
+            if not self._engine_loading:
+                self._init_engine_async()
             return False
         if self._synth_worker and self._synth_worker.isRunning():
             QMessageBox.information(
