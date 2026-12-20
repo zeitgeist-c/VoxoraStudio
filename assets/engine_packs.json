@@ -22,22 +22,6 @@
         ]
       }
     },
-    "ahenk_cep": {
-      "runtime": {
-        "file": "",
-        "size": 0,
-        "sha256": ""
-      },
-      "weights": {
-        "repo_id": "ozgurguler/ahenk-cep-tr",
-        "files": [
-          "student.pt",
-          "decoder.pt",
-          "ahenk_cep.py",
-          "config.json"
-        ]
-      }
-    },
     "voxcpm2": {
       "runtime": {
         "file": "",
@@ -56,33 +40,19 @@
           "tokenization_voxcpm2.py"
         ]
       }
-    },
-    "ahenk_tts": {
-      "runtime": {
-        "file": "",
-        "size": 0,
-        "sha256": ""
-      },
-      "weights": {
-        "repo_id": "ozgurguler/ahenk-tts-tr",
-        "files": [
-          "lora_config.json",
-          "lora_weights.safetensors"
-        ]
-      }
     }
   },
   "stt_engines": {
     "balbal_v2": {
       "repo_id": "erayyapagci/balbal-v2",
-      "allow_patterns": ["*.onnx", "*.json", "*.txt", "*.bin", "lm/*"]
+      "allow_patterns": ["config.json", "model.json", "onnx/*.onnx", "onnx/*.onnx.data", "onnx/*.json", "tokenizer/*", "lm/*"]
     },
     "balbal_v2_manas": {
       "repo_id": "erayyapagci/balbal-v2-manas",
-      "allow_patterns": ["*.onnx", "*.json", "*.txt", "*.bin", "lm/*"]
+      "allow_patterns": ["config.json", "mem-efficient/model.json", "mem-efficient/onnx/*.onnx", "mem-efficient/onnx/*.onnx.data", "lm/*", "*.json", "tokenizer/*"]
     },
     "whisper_turbo": {
-      "repo_id": "Systran/faster-whisper-large-v3-turbo",
+      "repo_id": "deepdml/faster-whisper-large-v3-turbo-ct2",
       "allow_patterns": [
         "model.bin",
         "config.json",
@@ -93,11 +63,11 @@
     },
     "parakeet_v2": {
       "repo_id": "nvidia/parakeet-tdt-0.6b-v2",
-      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt"]
+      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
     },
     "parakeet_v3": {
       "repo_id": "nvidia/parakeet-tdt-0.6b-v3",
-      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt"]
+      "allow_patterns": ["*.nemo", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
     },
     "qwen3_asr": {
       "repo_id": "Qwen/Qwen3-ASR-1.7B",
@@ -105,7 +75,7 @@
     },
     "cohere_transcribe": {
       "repo_id": "CohereLabs/cohere-transcribe-03-2026",
-      "allow_patterns": ["*.safetensors", "*.onnx", "*.json", "*.txt"]
+      "allow_patterns": ["*.safetensors", "*.onnx", "*.json", "*.txt", "*.model", "*.vocab"]
     }
   }
 }

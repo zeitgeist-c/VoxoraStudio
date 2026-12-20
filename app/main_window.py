@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from PyQt6.QtCore import QEasingCurve, QMetaObject, QPropertyAnimation, QSize, QThread, QTimer, Qt, pyqtSlot
+from PyQt6.QtCore import QEasingCurve, QMetaObject, QPropertyAnimation, QSize, QThread, QTimer, QTranslator, Qt, pyqtSlot
 from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpacerItem,
     QStackedWidget,
     QSystemTrayIcon,
     QTextEdit,
@@ -91,7 +92,17 @@ from .theme import (
     mark_muted,
     theme_tokens,
 )
-from .widgets import ActionButton, FormatTile, PageHeader, SaveBanner, SectionCard, StatusPill, WaveformView
+from .widgets import (
+    ActionButton,
+    FileDropZone,
+    FormatTile,
+    PageHeader,
+    SaveBanner,
+    SectionCard,
+    StatusPill,
+    WaveformView,
+)
+from .tools_studio import TOOL_ACTION_SPECS, ToolsStudioHost
 from .workers import CompressWorker, EngineLoader, SttModelInstallWorker, SynthWorker, TranscribeWorker, UpdateWorker
 
 __all__ = ["MainWindow", "estimate_duration_range", "trim_leading_silence", "queue_split_lines", "apply_theme"]
@@ -256,6 +267,31 @@ def apply_theme(app, theme: str) -> str:
     return apply_application_theme(app, theme)
 
 
+_STANDARD_BUTTON_MAP = {
+    "OK": "Tamam",
+    "&OK": "Tamam",
+    "Yes": "Evet",
+    "&Yes": "Evet",
+    "No": "Hayır",
+    "&No": "Hayır",
+    "Cancel": "İptal",
+    "&Cancel": "İptal",
+    "Close": "Kapat",
+    "&Close": "Kapat",
+}
+
+
+class _VoxoraButtonTranslator(QTranslator):
+    """Translate Qt's built-in QMessageBox / QDialogButtonBox buttons via i18n."""
+
+    def translate(self, context, source_text, disambiguation=None, n=-1):
+        if context in ("QPlatformTheme", "QDialogButtonBox", "QMessageBox"):
+            key = _STANDARD_BUTTON_MAP.get(source_text or "")
+            if key:
+                return t(key)
+        return ""
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -273,6 +309,11 @@ class MainWindow(QMainWindow):
         self.output_dir = self._default_output_dir()
         self.settings = load_settings()
         ui_set_language(self.settings.get("ui_language", "en"))
+        app_inst = QApplication.instance()
+        if app_inst is not None and not app_inst.property("_voxoraBtnTrInstalled"):
+            self._btn_translator = _VoxoraButtonTranslator(app_inst)
+            app_inst.installTranslator(self._btn_translator)
+            app_inst.setProperty("_voxoraBtnTrInstalled", True)
         self.history = load_history()
         # Engine selection: "chatterbox" (default) or "ema"
         self._engine_name: str = DEFAULT_ENGINE
@@ -467,6 +508,14 @@ class MainWindow(QMainWindow):
                     method()
                 except (RuntimeError, AttributeError, TypeError):
                     continue
+        if hasattr(self, "_tools_studio"):
+            self._tools_studio.retranslate()
+            for lbl, key in getattr(self, "_tool_group_labels", []):
+                try:
+                    lbl.setText(t(key))
+                except RuntimeError:
+                    continue
+            self._sync_active_tool_action()
         if hasattr(self, "voice_card"):
             try:
                 self._apply_engine_ui_state(self._engine_name)
@@ -612,6 +661,7 @@ class MainWindow(QMainWindow):
             action_layout = QHBoxLayout(action_page)
             action_layout.setContentsMargins(0, 0, 0, 0)
             action_layout.setSpacing(8)
+            action_layout.addStretch(1)
             for widget in widgets:
                 action_layout.addWidget(widget)
             self._page_action_stack.addWidget(action_page)
@@ -1516,6 +1566,7 @@ class MainWindow(QMainWindow):
         detail_actions.addWidget(self.btn_open_history, 1, 0)
         detail_actions.addWidget(self.btn_delete_history, 1, 1)
         detail_actions.addWidget(self.btn_bulk_delete_history, 1, 2)
+        detail_actions.setColumnStretch(3, 1)
         detail_card.content_layout.addLayout(detail_actions)
         detail_card.content_layout.addStretch(1)
         history_layout.addWidget(detail_card, stretch=7)
@@ -1523,7 +1574,9 @@ class MainWindow(QMainWindow):
         return self._make_scroll_page(history_tab)
 
     def _build_compress_page(self) -> QScrollArea:
-        """Araçlar A: sol araç listesi + seçilen aracın sayfası sağda."""
+        """Araçlar — Maket A (Stüdyo Komuta Merkezi): gruplanmış sol ray + 9 araç."""
+        from app import media_tools
+
         compress_tab = QWidget()
         compress_tab.setObjectName("pageBody")
         compress_layout = QHBoxLayout(compress_tab)
@@ -1533,27 +1586,47 @@ class MainWindow(QMainWindow):
         tools_card = SectionCard(t("Araçlar"), t("Bir araç seçin."))
         self._bind_card(tools_card, "Araçlar", "Bir araç seçin.")
         tools_list = QVBoxLayout()
-        tools_list.setSpacing(6)
+        tools_list.setSpacing(4)
         self._tool_buttons = []
-        tool_items = [
-            ("Sıkıştır (Opus)", "compress", 0),
-            ("Sistem Bilgisi", "info", 1),
+        self._tool_icon_names = []
+        self._tool_group_labels = []
+        tool_groups = [
+            ("SES DÖNÜŞTÜRME", [
+                ("Sıkıştır (Opus)", "compress", 0),
+                ("Video → Ses", "video", 1),
+                ("Biçim Dönüştür", "convert", 2),
+            ]),
+            ("DÜZENLEME & KALİTE", [
+                ("Kırp & Böl", "trim", 3),
+                ("Birleştir", "merge", 4),
+                ("Ses İyileştir", "enhance", 5),
+                ("Hız & Tempo", "speed", 6),
+            ]),
+            ("VİDEO & SİSTEM", [
+                ("Dublaj & Altyazı", "subtitles", 7),
+                ("Sistem Bilgisi", "info", 8),
+            ]),
         ]
-        self._tool_icon_names = [icon_name for _, icon_name, _ in tool_items]
-        for label, icon_name, index in tool_items:
-            button = QPushButton(t(label))
-            button.setIcon(navigation_icon(icon_name))
-            button.setIconSize(QSize(17, 17))
-            button.setProperty("subnav", True)
-            button.setCheckable(True)
-            button.clicked.connect(lambda checked=False, i=index: self._switch_tool(i))
-            self._bind_text(button.setText, label)
-            tools_list.addWidget(button)
-            self._tool_buttons.append(button)
+        for group_title, items in tool_groups:
+            g_lbl = QLabel(t(group_title))
+            g_lbl.setObjectName("subNavGroup")
+            tools_list.addWidget(g_lbl)
+            self._tool_group_labels.append((g_lbl, group_title))
+            for label, icon_name, index in items:
+                button = QPushButton(t(label).replace("&", "&&"))
+                button.setIcon(navigation_icon(icon_name))
+                button.setIconSize(QSize(17, 17))
+                button.setProperty("subnav", True)
+                button.setCheckable(True)
+                button.clicked.connect(lambda checked=False, i=index: self._switch_tool(i))
+                self._bind_text(lambda txt, b=button: b.setText(txt.replace("&", "&&")), label)
+                tools_list.addWidget(button)
+                self._tool_buttons.append(button)
+                self._tool_icon_names.append(icon_name)
         self._tool_buttons[0].setChecked(True)
         tools_list.addStretch(1)
         tools_card.content_layout.addLayout(tools_list)
-        tools_card.setFixedWidth(210)
+        tools_card.setFixedWidth(248)
         tools_card.setObjectName("subNavPanel")
         compress_layout.addWidget(tools_card)
 
@@ -1561,11 +1634,11 @@ class MainWindow(QMainWindow):
         self._tool_stack = QStackedWidget()
         self._tool_stack.setObjectName("toolStack")
 
-        # Tool 0: Compress
+        # Tool 0: Compress (Opus)
         compress_body = QWidget()
         compress_col = QVBoxLayout(compress_body)
         compress_col.setContentsMargins(0, 0, 0, 0)
-        compress_col.setSpacing(14)
+        compress_col.setSpacing(12)
 
         self.compress_files_card = SectionCard(
             t("Kaynak Dosyalar"),
@@ -1576,6 +1649,17 @@ class MainWindow(QMainWindow):
             "Kaynak Dosyalar",
             "WAV, MP3, FLAC veya OGG dosyalarını listeye ekleyin.",
         )
+        self._compress_drop_zone = FileDropZone(
+            t("Ses dosyalarını buraya sürükleyin veya seçin"),
+            t("WAV, MP3, FLAC, OGG, OPUS · Toplu sıkıştırma desteklenir"),
+            "",
+            icon_name="compress",
+            extensions=media_tools.AUDIO_EXTENSIONS,
+            parent=self.compress_files_card,
+        )
+        self._compress_drop_zone.files_dropped.connect(self._add_compress_paths)
+        self._compress_drop_zone.browse_clicked.connect(self.on_compress_add_files)
+        self.compress_files_card.content_layout.addWidget(self._compress_drop_zone)
         compress_buttons = QHBoxLayout()
         compress_buttons.setSpacing(8)
         self.btn_compress_add = ActionButton(t("Dosya Ekle"), variant="secondary", size="small", icon_name="file-add")
@@ -1587,7 +1671,7 @@ class MainWindow(QMainWindow):
         compress_buttons.addStretch(1)
         self.compress_files_card.content_layout.addLayout(compress_buttons)
         self.compress_file_list = QListWidget()
-        self.compress_file_list.setMinimumHeight(120)
+        self.compress_file_list.setMinimumHeight(100)
         self.compress_files_card.content_layout.addWidget(self.compress_file_list)
         compress_col.addWidget(self.compress_files_card)
 
@@ -1613,14 +1697,26 @@ class MainWindow(QMainWindow):
         results_card = SectionCard(t("Sonuçlar"))
         self._bind_card(results_card, "Sonuçlar")
         self.compress_results = QListWidget()
-        self.compress_results.setMinimumHeight(100)
-        self.compress_results.setMaximumHeight(180)
+        self.compress_results.setMinimumHeight(90)
+        self.compress_results.setMaximumHeight(160)
         results_card.content_layout.addWidget(self.compress_results)
         compress_col.addWidget(results_card)
         compress_col.addStretch(1)
         self._tool_stack.addWidget(compress_body)
 
-        # Tool 1: System info
+        # Tools 1..7: Tools Studio (FFmpeg offline media suite)
+        self._tools_studio = ToolsStudioHost(self)
+        self._tools_studio.status_message.connect(lambda msg: self.status_label.setText(msg))
+        self._tools_studio.busy_changed.connect(lambda busy: self.btn_compress_start.setEnabled(not busy))
+        self._tools_studio.play_file_requested.connect(self._play_tool_output)
+        self._tools_studio.open_folder_requested.connect(self._show_file_in_folder)
+        self._tools_studio.send_to_stt_requested.connect(self._send_audio_to_stt)
+        for tool_idx in range(1, 8):
+            panel = self._tools_studio.panel(tool_idx)
+            if panel is not None:
+                self._tool_stack.addWidget(panel)
+
+        # Tool 8: System info
         sys_body = QWidget()
         sys_col = QVBoxLayout(sys_body)
         sys_col.setContentsMargins(0, 0, 0, 0)
@@ -1633,7 +1729,7 @@ class MainWindow(QMainWindow):
         self._bind_text(self.btn_system_info.setText, "Ayrıntılı Bilgi")
         sys_card.content_layout.addWidget(self.device_label)
         sys_card.content_layout.addWidget(self.gpu_label)
-        sys_card.content_layout.addWidget(self.btn_system_info)
+        sys_card.content_layout.addWidget(self.btn_system_info, alignment=Qt.AlignmentFlag.AlignLeft)
         sys_col.addWidget(sys_card)
         sys_col.addStretch(1)
         self._tool_stack.addWidget(sys_body)
@@ -1788,6 +1884,7 @@ class MainWindow(QMainWindow):
                 "warn": warn,
                 "size": size_label,
                 "card": card,
+                "badges": badges_row,
             }
         self._tts_models_grid.setColumnStretch(0, 1)
         self._tts_models_grid.setColumnStretch(1, 1)
@@ -1892,6 +1989,7 @@ class MainWindow(QMainWindow):
                 "install": btn_install,
                 "remove": btn_remove,
                 "action": action,
+                "badges": badges_row,
             }
         self._stt_models_grid.setColumnStretch(0, 1)
         self._stt_models_grid.setColumnStretch(1, 1)
@@ -1913,6 +2011,10 @@ class MainWindow(QMainWindow):
         self._bind_text(self.btn_model_open.setText, "Klasörü aç")
         self.btn_model_open.clicked.connect(self.on_open_models_folder)
         folder_row.addWidget(self.btn_model_open)
+        self.btn_model_scan = ActionButton(t("Model Ara"), variant="secondary", size="small", icon_name="search")
+        self._bind_text(self.btn_model_scan.setText, "Model Ara")
+        self.btn_model_scan.clicked.connect(self.on_scan_local_models)
+        folder_row.addWidget(self.btn_model_scan)
         self.btn_model_refresh = ActionButton(t("Yenile"), variant="ghost", size="small", icon_name="refresh")
         self._bind_text(self.btn_model_refresh.setText, "Yenile")
         self.btn_model_refresh.clicked.connect(self._refresh_models_page)
@@ -1969,6 +2071,10 @@ class MainWindow(QMainWindow):
         from app import hardware, model_manager
 
         profile = hardware.detect(force=True)
+        if hasattr(self, "_btn_models_tts"):
+            self._btn_models_tts.setText(t("Ses Üretim · TTS ({n})", n=len(engine_registry.ordered())))
+        if hasattr(self, "_btn_models_stt"):
+            self._btn_models_stt.setText(t("Sesten Yazıya · STT ({n})", n=len(stt_registry.ordered())))
         for spec in engine_registry.ordered():
             widgets = self._model_cards.get(spec.key)
             if not widgets:
@@ -1981,7 +2087,8 @@ class MainWindow(QMainWindow):
             if "size" in widgets:
                 widgets["size"].setText(t("İndirme boyutu: {size}", size=state.size_label))
             widgets["action"].setText(t("İndir"))
-            widgets["remove"].setText(t("Kaldır"))
+            remove_label = t("Bağlantıyı Kaldır") if state.linked_path else t("Kaldır")
+            widgets["remove"].setText(remove_label)
             widgets["status"].setText(state.status_text())
             widgets["status"].set_tone(
                 "success" if state.installed else ("warning" if state.partial else "neutral")
@@ -1992,7 +2099,7 @@ class MainWindow(QMainWindow):
             widgets["action"].setEnabled(
                 usable and state.download_available and not state.installed and not busy
             )
-            widgets["remove"].setEnabled(state.installed and not spec.bundled and not busy)
+            widgets["remove"].setEnabled((state.installed or bool(state.linked_path)) and not spec.bundled and not busy)
             if not usable and reason:
                 widgets["note"].setText(t(spec.tagline))
                 if "warn" in widgets:
@@ -2001,10 +2108,15 @@ class MainWindow(QMainWindow):
             else:
                 if "warn" in widgets:
                     widgets["warn"].setVisible(False)
-                if not state.download_available and state.detail:
+                if state.linked_path:
+                    widgets["note"].setText(t("Bağlı konum: {path}", path=state.linked_path))
+                    widgets["note"].setToolTip(state.linked_path)
+                elif not state.download_available and state.detail:
                     widgets["note"].setText(t(state.detail))
+                    widgets["note"].setToolTip("")
                 else:
                     widgets["note"].setText(t(spec.notice or spec.tagline))
+                    widgets["note"].setToolTip("")
         for spec in stt_registry.ordered():
             sw = getattr(self, "_stt_model_cards", {}).get(spec.key)
             if not sw:
@@ -2013,6 +2125,8 @@ class MainWindow(QMainWindow):
             usable, reason = stt_registry.availability(
                 spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
             )
+            subtitle = f"{t(spec.lang_badge)} • {spec.size_label()} • {spec.license}"
+            sw["card"].set_text(spec.label, subtitle)
             sw["card"].setProperty("unavailable", not usable)
             self._refresh_widget_style(sw["card"])
             busy = sw["progress"].isVisible() if "progress" in sw else False
@@ -2032,12 +2146,18 @@ class MainWindow(QMainWindow):
                 else:
                     sw["status"].setText(state.status_text())
                     sw["status"].set_tone("neutral")
+            if state.linked_path:
+                sw["note"].setText(t("Bağlı konum: {path}", path=state.linked_path))
+                sw["note"].setToolTip(state.linked_path)
+            else:
+                sw["note"].setText(t(spec.notice))
+                sw["note"].setToolTip("")
             if "install" in sw:
                 sw["install"].setText(t("İndir"))
                 sw["install"].setEnabled(usable and state.download_available and not state.installed and not busy)
             if "remove" in sw:
-                sw["remove"].setText(t("Kaldır"))
-                sw["remove"].setEnabled(state.installed and not busy)
+                sw["remove"].setText(t("Bağlantıyı Kaldır") if state.linked_path else t("Kaldır"))
+                sw["remove"].setEnabled((state.installed or bool(state.linked_path)) and not busy)
             sw["action"].setText(t("Seç"))
             sw["action"].setEnabled(usable)
         self._apply_models_filter()
@@ -2107,8 +2227,8 @@ class MainWindow(QMainWindow):
         )
         answer = QMessageBox.question(
             self,
-            f"{spec.label} indirilsin mi?",
-            f"Toplam indirme: {spec.size_label()}\n\n"
+            t("{label} indirilsin mi?", label=spec.label),
+            t("Toplam indirme: {size}\n\n", size=spec.size_label())
             + t("İndirme sırasında programı kullanmaya devam edebilirsiniz. ")
             + t("Durdurursanız kaldığı yerden devam eder.")
             + extra,
@@ -2150,9 +2270,9 @@ class MainWindow(QMainWindow):
         if total > 0:
             text = t("İndiriliyor: {done} / {total}", done=format_bytes(done), total=format_bytes(total))
             if speed > 0:
-                text += f" · {format_bytes(int(speed))}/sn"
+                text += t(" · {speed}/sn", speed=format_bytes(int(speed)))
             if remaining:
-                text += f" · kalan ~{int(remaining // 60)}:{int(remaining % 60):02d}"
+                text += t(" · kalan ~{mm}:{ss}", mm=int(remaining // 60), ss=f"{int(remaining % 60):02d}")
             self.status_label.setText(text)
 
     def _on_stt_model_installed(self, key: str, _detail: str) -> None:
@@ -2181,15 +2301,35 @@ class MainWindow(QMainWindow):
         self._refresh_models_page()
         self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
 
+    def on_scan_local_models(self) -> None:
+        from app.dialogs import ModelScanDialog
+
+        dialog = ModelScanDialog(self)
+        if dialog.exec() and dialog.linked_count > 0:
+            self._refresh_models_page()
+            self._populate_stt_engine_combo()
+            self.status_label.setText(
+                t("{n} yerel model bağlandı.", n=dialog.linked_count)
+            )
+
     def _on_stt_model_remove(self, key: str) -> None:
         from app import model_manager
 
         spec = stt_registry.spec(key)
+        linked = model_manager.is_linked("stt", key)
+        if linked:
+            title = t("{label} bağlantısı kaldırılsın mı?", label=spec.label)
+            body = t("Yalnızca Voxora Studio bağlantısı kaldırılacak. Diskteki model dosyalarınız silinmez.")
+        else:
+            title = t("{label} kaldırılsın mı?", label=spec.label)
+            body = (
+                t("İndirilen STT model ağırlıkları silinecek.\n\n")
+                + t("Geçmiş kayıtlarınız ve ayarlarınız korunur.")
+            )
         answer = QMessageBox.question(
             self,
-            t("{label} kaldırılsın mı?", label=spec.label),
-            t("İndirilen STT model ağırlıkları silinecek.\n\n")
-            + t("Geçmiş kayıtlarınız ve ayarlarınız korunur."),
+            title,
+            body,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2201,7 +2341,9 @@ class MainWindow(QMainWindow):
             self._show_error(t("Kaldırılamadı"), str(exc))
             return
         self._refresh_models_page()
-        self.status_label.setText(t("{label} kaldırıldı.", label=spec.label))
+        self.status_label.setText(
+            t("{label} bağlantısı kaldırıldı.", label=spec.label) if linked else t("{label} kaldırıldı.", label=spec.label)
+        )
 
     # ---- STT engine & workflow ----------------------------------------------
 
@@ -2520,8 +2662,8 @@ class MainWindow(QMainWindow):
             return
         answer = QMessageBox.question(
             self,
-            f"{spec.label} indirilsin mi?",
-            f"Toplam indirme: {spec.size_label()}\n\n" +
+            t("{label} indirilsin mi?", label=spec.label),
+            t("Toplam indirme: {size}\n\n", size=spec.size_label()) +
             t("İndirme sırasında programı kullanmaya devam edebilirsiniz. ") +
             t("Durdurursanız kaldığı yerden devam eder."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -2562,9 +2704,9 @@ class MainWindow(QMainWindow):
         if total > 0:
             text = t("İndiriliyor: {done} / {total}", done=format_bytes(done), total=format_bytes(total))
             if speed > 0:
-                text += f" · {format_bytes(int(speed))}/sn"
+                text += t(" · {speed}/sn", speed=format_bytes(int(speed)))
             if remaining:
-                text += f" · kalan ~{int(remaining // 60)}:{int(remaining % 60):02d}"
+                text += t(" · kalan ~{mm}:{ss}", mm=int(remaining // 60), ss=f"{int(remaining % 60):02d}")
             self.status_label.setText(text)
 
     def _on_model_message(self, text: str) -> None:
@@ -2618,12 +2760,20 @@ class MainWindow(QMainWindow):
         from app import model_manager
 
         spec = engine_registry.spec(engine)
+        linked = model_manager.is_linked("tts", engine)
+        if linked:
+            title = t("{label} bağlantısı kaldırılsın mı?", label=spec.label)
+            body = t("Yalnızca Voxora Studio bağlantısı kaldırılacak. Diskteki model dosyalarınız silinmez.")
+        else:
+            title = t("{label} kaldırılsın mı?", label=spec.label)
+            body = (
+                t("Motor dosyaları ve indirilen model ağırlıkları silinecek.\n\n")
+                + t("Ürettiğiniz sesler ve ayarlarınız korunur. Yeniden kullanmak isterseniz tekrar indirmeniz gerekir.")
+            )
         answer = QMessageBox.question(
             self,
-            t("{label} kaldırılsın mı?", label=spec.label),
-            t("Motor dosyaları ve indirilen model ağırlıkları silinecek.\n\n") +
-            t("Ürettiğiniz sesler ve ayarlarınız korunur. Yeniden kullanmak ") +
-            "isterseniz tekrar indirmeniz gerekir.",
+            title,
+            body,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2641,13 +2791,54 @@ class MainWindow(QMainWindow):
             self._apply_engine_ui_state(self._engine_name)
             self._init_engine_async()
         self._refresh_models_page()
-        self.status_label.setText(t("{label} kaldırıldı.", label=spec.label))
+        self.status_label.setText(
+            t("{label} bağlantısı kaldırıldı.", label=spec.label) if linked else t("{label} kaldırıldı.", label=spec.label)
+        )
+
+    def _sync_active_tool_action(self) -> None:
+        if not hasattr(self, "_tool_stack") or not hasattr(self, "btn_compress_start"):
+            return
+        idx = self._tool_stack.currentIndex()
+        label_key, icon_name, visible = TOOL_ACTION_SPECS.get(idx, ("", "info", False))
+        self.btn_compress_start.setVisible(visible)
+        if visible and label_key:
+            self.btn_compress_start.setText(t(label_key))
+            if hasattr(self.btn_compress_start, "set_icon_name"):
+                self.btn_compress_start.set_icon_name(icon_name)
 
     def _switch_tool(self, index: int):
         if 0 <= index < self._tool_stack.count():
             self._tool_stack.setCurrentIndex(index)
             for i, button in enumerate(self._tool_buttons):
                 button.setChecked(i == index)
+            self._sync_active_tool_action()
+
+    def _on_active_tool_action(self) -> None:
+        idx = self._tool_stack.currentIndex() if hasattr(self, "_tool_stack") else 0
+        if idx == 0:
+            self.on_compress_start()
+        elif hasattr(self, "_tools_studio"):
+            self._tools_studio.start_tool(idx)
+
+    def _play_tool_output(self, path: str) -> None:
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            audio_player.play_file(path)
+            self.status_label.setText(t("Oynatılıyor: {name}", name=os.path.basename(path)))
+        except Exception as exc:
+            self._show_error(t("Ses çalınamadı"), str(exc))
+
+    def _send_audio_to_stt(self, path: str) -> None:
+        if not path or not os.path.isfile(path):
+            return
+        self._stt_audio_path = path
+        if hasattr(self, "stt_file_label"):
+            self.stt_file_label.setText(os.path.basename(path))
+            self.stt_file_label.setToolTip(path)
+        self._switch_page(0, animate=False)
+        self._switch_production_mode(1)
+        self.status_label.setText(t("STT için yüklendi: {name}", name=os.path.basename(path)))
 
     def _connect_ui_signals(self) -> None:
         self.btn_paste.clicked.connect(self.on_paste)
@@ -2688,7 +2879,7 @@ class MainWindow(QMainWindow):
 
         self.btn_compress_add.clicked.connect(self.on_compress_add_files)
         self.btn_compress_clear.clicked.connect(self.on_compress_clear)
-        self.btn_compress_start.clicked.connect(self.on_compress_start)
+        self.btn_compress_start.clicked.connect(self._on_active_tool_action)
 
     def _switch_page(self, index: int, *, animate: bool = True):
         """Show a workspace page and synchronize the sidebar selection."""
@@ -3056,7 +3247,28 @@ class MainWindow(QMainWindow):
 
     def _show_error(self, title: str, msg: str):
         friendly = self._friendly_error(str(msg))
-        QMessageBox.critical(self, title, t("{friendly}\n\nAyrıntı:\n{msg}", friendly=friendly, msg=msg))
+        body = t("{friendly}\n\nAyrıntı:\n{msg}", friendly=friendly, msg=msg)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(body)
+        ok_btn = box.addButton(t("Tamam"), QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(ok_btn)
+        box.setEscapeButton(ok_btn)
+        for label in box.findChildren(QLabel):
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        grid = box.layout()
+        if isinstance(grid, QGridLayout):
+            grid.addItem(
+                QSpacerItem(460, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding),
+                grid.rowCount(),
+                0,
+                1,
+                grid.columnCount(),
+            )
+        box.exec()
 
     def closeEvent(self, event):
         # Shared preference: t("Minimize to tray on close"). Without a tray icon
@@ -3068,6 +3280,8 @@ class MainWindow(QMainWindow):
             self._notify_minimized_to_tray()
             return
         if self._close_finalized:
+            if hasattr(self, "_tools_studio"):
+                self._tools_studio.stop()
             if getattr(self, "_mic_recorder", None) is not None and self._mic_recorder.is_recording:
                 self._mic_timer.stop()
                 self._mic_recorder.abort()
@@ -3834,7 +4048,7 @@ class MainWindow(QMainWindow):
             with open(path, encoding="utf-8", errors="replace") as f:
                 content = f.read()
         except Exception as e:
-            QMessageBox.warning(self, t("Dosya okunamadı"), f"Hata:\n{e}")
+            QMessageBox.warning(self, t("Dosya okunamadı"), t("Hata:\n{e}", e=e))
             return
         added = 0
         for line in queue_split_lines(content):
@@ -4029,7 +4243,7 @@ class MainWindow(QMainWindow):
             return
         text = item.get("text", "")
         if not text:
-            QMessageBox.information(self, "Metin yok", t("Bu geçmiş kaydında geri alınacak metin bulunamadı."))
+            QMessageBox.information(self, t("Metin yok"), t("Bu geçmiş kaydında geri alınacak metin bulunamadı."))
             return
         if str(item.get("kind") or "tts").lower() == "stt":
             self.stt_output_edit.setPlainText(text)
@@ -4048,7 +4262,7 @@ class MainWindow(QMainWindow):
             return
         text = item.get("text", "")
         if not text:
-            QMessageBox.information(self, "Metin yok", t("Bu geçmiş kaydında geri alınacak metin bulunamadı."))
+            QMessageBox.information(self, t("Metin yok"), t("Bu geçmiş kaydında geri alınacak metin bulunamadı."))
             return
 
         # Load text
@@ -4821,13 +5035,7 @@ class MainWindow(QMainWindow):
                 t("MP3 kaydı yapılamadı. WAV olarak kaydedebilirsin.\n\nAyrıntı:\n{e}", e=e),
             )
 
-    def on_compress_add_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, t("Sıkıştırılacak ses dosyalarını seç"), "",
-            t("Ses dosyası (*.wav *.mp3 *.flac *.ogg *.opus);;Tüm dosyalar (*.*)")
-        )
-        if not paths:
-            return
+    def _add_compress_paths(self, paths: list[str]) -> None:
         for path in paths:
             if path not in self._compress_files:
                 self._compress_files.append(path)
@@ -4835,6 +5043,15 @@ class MainWindow(QMainWindow):
                 size_str = f"{size / 1_048_576:.1f} MB" if size > 0 else "?"
                 self.compress_file_list.addItem(f"{os.path.basename(path)}  ({size_str})")
         self.status_label.setText(t("Sıkıştırma listesi: {n} dosya", n=len(self._compress_files)))
+
+    def on_compress_add_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, t("Sıkıştırılacak ses dosyalarını seç"), "",
+            t("Ses dosyası (*.wav *.mp3 *.flac *.ogg *.opus);;Tüm dosyalar (*.*)")
+        )
+        if not paths:
+            return
+        self._add_compress_paths(paths)
 
     def on_compress_clear(self):
         self._compress_files.clear()

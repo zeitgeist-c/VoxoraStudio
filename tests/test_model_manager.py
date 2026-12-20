@@ -282,5 +282,78 @@ class VoxCpmAdapterTests(unittest.TestCase):
         self.assertEqual(set(pinned), set(voxcpm_engine.WEIGHT_FILES))
 
 
+class DownloadPatternTests(unittest.TestCase):
+    def test_download_hf_model_supports_glob_and_mixed_patterns(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        manifest = {
+            "sha": "abc123",
+            "siblings": [
+                {"rfilename": "config.json", "size": 10},
+                {"rfilename": "onnx/model.onnx", "size": 20},
+                {"rfilename": "onnx/model.onnx.data", "size": 30},
+                {"rfilename": "lm/model.binary", "size": 40},
+                {"rfilename": "README.md", "size": 50},
+            ],
+        }
+        downloaded: list[str] = []
+
+        def fake_download_file(url, dest, **_kwargs):
+            downloaded.append(Path(dest).as_posix())
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(b"ok")
+            return Path(dest)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(downloader, "_hf_manifest", return_value=manifest), \
+                 patch.object(downloader, "download_file", side_effect=fake_download_file):
+                downloader.download_hf_model(
+                    "org/repo",
+                    tmp,
+                    allow_patterns=["config.json", "*.onnx", "*.onnx.data", "lm/*", "*.nemo"],
+                )
+        self.assertEqual(len(downloaded), 4)
+        self.assertTrue(any(p.endswith("config.json") for p in downloaded))
+        self.assertTrue(any(p.endswith("onnx/model.onnx") for p in downloaded))
+        self.assertTrue(any(p.endswith("onnx/model.onnx.data") for p in downloaded))
+        self.assertTrue(any(p.endswith("lm/model.binary") for p in downloaded))
+        self.assertFalse(any(p.endswith("README.md") for p in downloaded))
+
+    def test_download_hf_model_raises_when_exact_file_missing(self):
+        import tempfile
+        from unittest.mock import patch
+
+        manifest = {"sha": "abc123", "siblings": [{"rfilename": "other.json", "size": 5}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(downloader, "_hf_manifest", return_value=manifest):
+                with self.assertRaises(downloader.DownloadError) as ctx:
+                    downloader.download_hf_model("org/repo", tmp, allow_patterns=["config.json"])
+        self.assertIn("config.json", str(ctx.exception))
+
+    def test_download_hf_model_raises_when_globs_match_nothing(self):
+        import tempfile
+        from unittest.mock import patch
+
+        manifest = {"sha": "abc123", "siblings": [{"rfilename": "README.md", "size": 5}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(downloader, "_hf_manifest", return_value=manifest):
+                with self.assertRaises(downloader.DownloadError):
+                    downloader.download_hf_model("org/repo", tmp, allow_patterns=["*.onnx", "*.nemo"])
+
+    def test_hf_manifest_401_403_reports_access_denied(self):
+        import urllib.error
+        from unittest.mock import patch
+
+        for code in (401, 403):
+            err = urllib.error.HTTPError("https://huggingface.co/api/models/org/r", code, "err", {}, None)
+            with patch.object(downloader, "_open", side_effect=err):
+                with self.assertRaises(downloader.DownloadError) as ctx:
+                    downloader._hf_manifest("org/r")
+            self.assertIn(str(code), str(ctx.exception))
+            self.assertIn("HF_TOKEN", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

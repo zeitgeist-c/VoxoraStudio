@@ -386,7 +386,7 @@ class HfModelDownloadTests(unittest.TestCase):
                     Path(tempfile.gettempdir()) / "voxora-hf-test2",
                     allow_patterns=["model.safetensors"],
                 )
-        self.assertIn("yok", str(ctx.exception))
+        self.assertIn("model.safetensors", str(ctx.exception))
 
 
 if __name__ == "__main__":

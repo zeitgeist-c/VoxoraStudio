@@ -343,6 +343,7 @@ def _stylesheet(theme: str) -> str:
     combo_arrow_disabled = asset_path(f"spin-down{suffix}-disabled.svg").replace("\\", "/")
     spin_up_arrow_disabled = asset_path(f"spin-up{suffix}-disabled.svg").replace("\\", "/")
     spin_down_arrow_disabled = asset_path(f"spin-down{suffix}-disabled.svg").replace("\\", "/")
+    check_icon = asset_path("check-white.svg").replace("\\", "/")
     primary_focus_color = "#FFFFFF" if t["name"] == "dark" else "#2E1E8F"
     slider_handle_bg = c["text"] if t["name"] == "dark" else c["surface"]
 
@@ -1101,6 +1102,74 @@ def _stylesheet(theme: str) -> str:
         background: {c['warning_soft']};
         color: {c['warning']};
         border-color: {c['warning_border']};
+    }}
+
+    /* Premium Studio DropZone, grouped sub-nav headings, and refined lists */
+    QFrame#fileDropZone {{
+        background: {c['surface_alt']};
+        border: 1.5px dashed {c['border_strong']};
+        border-radius: {r['large']}px;
+    }}
+    QFrame#fileDropZone:hover {{
+        background: {c['surface_raised']};
+        border-color: {c['accent_border']};
+    }}
+    QFrame#fileDropZone[dragActive="true"] {{
+        background: {c['accent_soft']};
+        border: 1.5px dashed {c['accent']};
+    }}
+    QLabel#dropZoneIcon {{
+        background: {c['accent_soft']};
+        border: 1px solid {c['accent_border']};
+        border-radius: {r['medium']}px;
+    }}
+    QLabel#dropZoneTitle {{
+        color: {c['text']};
+        font-size: {ty['body']}pt;
+        font-weight: 600;
+    }}
+    QLabel#dropZoneSubtitle {{
+        color: {c['text_muted']};
+        font-size: {ty['caption']}pt;
+    }}
+    QLabel#subNavGroup {{
+        color: {c['text_muted']};
+        font-size: 7.5pt;
+        font-weight: 700;
+        letter-spacing: 0.7px;
+        padding: 8px 10px 2px 10px;
+    }}
+    QListWidget::item {{
+        padding: 6px 8px;
+        border-radius: {r['small']}px;
+        margin: 1px 0;
+    }}
+    QListWidget::item:hover {{
+        background: {c['surface_raised']};
+    }}
+    QListWidget::item:selected {{
+        background: {c['selection']};
+        color: {c['selection_text']};
+    }}
+    QFrame#toolResultBar {{
+        background: {c['surface_alt']};
+        border: 1px solid {c['divider']};
+        border-radius: {r['medium']}px;
+    }}
+    QCheckBox::indicator {{
+        width: 16px;
+        height: 16px;
+        border: 1.5px solid {c['border_strong']};
+        border-radius: 4px;
+        background: {c['surface']};
+    }}
+    QCheckBox::indicator:hover {{
+        border-color: {c['accent']};
+    }}
+    QCheckBox::indicator:checked {{
+        background: {c['accent']};
+        border-color: {c['accent']};
+        image: url("{check_icon}");
     }}
     """
 

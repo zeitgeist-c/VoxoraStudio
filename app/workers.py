@@ -35,7 +35,8 @@ from . import updater
 from .operations import CancelToken, ProgressThrottle
 
 __all__ = ["TqdmProgressBridge", "SynthWorker", "EngineLoader", "CompressWorker",
-           "UpdateWorker", "ModelInstallWorker", "TranscribeWorker", "SttModelInstallWorker"]
+           "UpdateWorker", "ModelInstallWorker", "TranscribeWorker", "SttModelInstallWorker",
+           "ModelScanWorker", "MediaToolWorker"]
 
 log = logging.getLogger(__name__)
 
@@ -514,3 +515,82 @@ class SttModelInstallWorker(QThread):
             float(update.speed),
             float(update.remaining or 0.0),
         )
+
+
+class ModelScanWorker(QThread):
+    """Scan local folders for existing Voxora Studio models off the UI thread."""
+
+    progress = pyqtSignal(str)
+    finished_ok = pyqtSignal(list)
+    failed = pyqtSignal(str)
+
+    def __init__(self, roots: list[Path] | None = None, *, max_depth: int = 6, parent=None):
+        super().__init__(parent)
+        self._roots = list(roots) if roots is not None else None
+        self._max_depth = max_depth
+        self._cancel = CancelToken()
+
+    def request_cancel(self) -> None:
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
+
+    def run(self) -> None:
+        from app import model_scanner
+
+        try:
+            results = model_scanner.scan_for_models(
+                self._roots,
+                max_depth=self._max_depth,
+                should_stop=self._cancel.should_stop,
+                on_progress=self._on_progress,
+            )
+        except Exception as exc:
+            log.exception("Model arama hatası")
+            self.failed.emit(str(exc))
+            return
+        self.finished_ok.emit(results)
+
+    def _on_progress(self, path_text: str) -> None:
+        if not self._cancel.is_cancelled():
+            self.progress.emit(path_text)
+
+
+class MediaToolWorker(QThread):
+    """Run one or more FFmpeg studio media jobs off the UI thread."""
+
+    progress = pyqtSignal(int, int, str)  # current, total, label
+    item_done = pyqtSignal(object)        # MediaToolResult
+    all_finished = pyqtSignal()
+    cancelled = pyqtSignal()
+    failed = pyqtSignal(str)
+
+    def __init__(self, jobs: list[tuple[str, object]], parent=None):
+        super().__init__(parent)
+        self._jobs = list(jobs)
+        self._cancel = CancelToken()
+
+    def request_cancel(self) -> None:
+        self._cancel.request_cancel()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel.is_cancelled()
+
+    def run(self) -> None:
+        total = len(self._jobs)
+        try:
+            for idx, (label, fn) in enumerate(self._jobs, start=1):
+                if self._cancel.is_cancelled():
+                    self.cancelled.emit()
+                    return
+                self.progress.emit(idx, total, label)
+                result = fn()
+                self.item_done.emit(result)
+            if self._cancel.is_cancelled():
+                self.cancelled.emit()
+                return
+            self.all_finished.emit()
+        except Exception as exc:
+            log.exception("Medya aracı hatası")
+            self.failed.emit(str(exc))

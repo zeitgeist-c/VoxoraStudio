@@ -137,9 +137,9 @@ def format_json(result: TranscriptResult) -> str:
 
 
 def _stt_weights_dir(engine_key: str) -> Path:
-    from app import paths as app_paths
+    from app import model_manager
 
-    return app_paths.models_dir() / "stt" / engine_key
+    return model_manager.stt_weights_dir(engine_key)
 
 
 class STTEngine:

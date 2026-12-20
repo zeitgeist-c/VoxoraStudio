@@ -7,13 +7,16 @@ All visual styling lives in :mod:`app.theme`.
 from __future__ import annotations
 from i18n import t
 
-from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QProgressBar,
     QVBoxLayout,
@@ -23,7 +26,7 @@ from .constants import REFERENCE_SAMPLE_TEXT
 from .theme import application_icon
 from .widgets import ActionButton, PageHeader, SectionCard, StatusPill
 
-__all__ = ["ModelLoadDialog", "VoiceGuideDialog", "SynthesisDialog"]
+__all__ = ["ModelLoadDialog", "VoiceGuideDialog", "SynthesisDialog", "ModelScanDialog"]
 
 
 def _dialog_actions(parent: QDialog) -> tuple[QFrame, QHBoxLayout]:
@@ -392,3 +395,233 @@ class SynthesisDialog(QDialog):
         self.detail.appendPlainText(message)
         self.cancel_button.setEnabled(False)
         self.close_button.setEnabled(True)
+
+
+class ModelScanDialog(QDialog):
+    """Scan local folders and link already-downloaded models without re-downloading."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("modelScanDialog")
+        self.setWindowIcon(application_icon())
+        self.setWindowTitle(t("Yerel Model Ara"))
+        self.resize(700, 480)
+        self._worker = None
+        self._linked_count = 0
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 22, 24, 22)
+        root.setSpacing(14)
+
+        self.state_pill = StatusPill(t("Hazır"), "info", self)
+        self.header = PageHeader(
+            t("Bilgisayarda model ara"),
+            t("Başka bir klasörde zaten indirilmiş modeller varsa yeniden indirmeden bağlayabilirsiniz."),
+            self.state_pill,
+            self,
+        )
+        self.header.setProperty("context", "dialog")
+        self.header.title_label.setObjectName("dialogTitle")
+        self.header.subtitle_label.setObjectName("dialogSubtitle")
+        root.addWidget(self.header)
+
+        controls_card = SectionCard(parent=self)
+        controls_card.setProperty("context", "dialogBody")
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(8)
+        self.btn_quick_scan = ActionButton(
+            t("Bilgisayarda Hızlı Ara"), controls_card, variant="primary", size="small", icon_name="search"
+        )
+        self.btn_pick_folder = ActionButton(
+            t("Klasör Seç ve Tara"), controls_card, variant="secondary", size="small", icon_name="folder"
+        )
+        self.btn_stop = ActionButton(
+            t("Durdur"), controls_card, variant="ghost", size="small", icon_name="stop"
+        )
+        self.btn_stop.setEnabled(False)
+        ctrl_row.addWidget(self.btn_quick_scan)
+        ctrl_row.addWidget(self.btn_pick_folder)
+        ctrl_row.addWidget(self.btn_stop)
+        ctrl_row.addStretch(1)
+        controls_card.content_layout.addLayout(ctrl_row)
+
+        self.status_label = QLabel(
+            t("Hızlı arama; Hugging Face önbelleği, İndirilenler ve Model klasörlerini tarar."),
+            controls_card,
+        )
+        self.status_label.setObjectName("dialogStatus")
+        self.status_label.setWordWrap(True)
+        controls_card.content_layout.addWidget(self.status_label)
+
+        self.progress = QProgressBar(controls_card)
+        self.progress.setObjectName("dialogProgress")
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setVisible(False)
+        controls_card.content_layout.addWidget(self.progress)
+        root.addWidget(controls_card)
+
+        list_card = SectionCard(t("Bulunan modeller"), parent=self)
+        list_card.setProperty("context", "dialogBody")
+        self.results_list = QListWidget(list_card)
+        self.results_list.setObjectName("modelScanResults")
+        list_card.content_layout.addWidget(self.results_list, stretch=1)
+        root.addWidget(list_card, stretch=1)
+
+        actions, action_layout = _dialog_actions(self)
+        self.btn_close = ActionButton(
+            t("Kapat"), actions, variant="ghost", icon_name="close"
+        )
+        self.btn_link = ActionButton(
+            t("Seçilenleri Bağla"), actions, variant="primary", icon_name="check"
+        )
+        self.btn_link.setEnabled(False)
+        action_layout.addWidget(self.btn_close)
+        action_layout.addWidget(self.btn_link)
+        root.addWidget(actions)
+
+        self.btn_quick_scan.clicked.connect(lambda: self._start_scan(None))
+        self.btn_pick_folder.clicked.connect(self._on_pick_folder)
+        self.btn_stop.clicked.connect(self._on_stop_scan)
+        self.btn_link.clicked.connect(self._on_link_selected)
+        self.btn_close.clicked.connect(self.reject)
+        self.results_list.itemChanged.connect(lambda _item: self._sync_link_button())
+        self.finished.connect(lambda _res: self._stop_worker_sync())
+
+    @property
+    def linked_count(self) -> int:
+        return self._linked_count
+
+    def _on_pick_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, t("Taranacak klasörü seçin"))
+        if not folder:
+            return
+        from pathlib import Path
+
+        self._start_scan([Path(folder)])
+
+    def _start_scan(self, roots) -> None:
+        from app.workers import ModelScanWorker
+
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self.results_list.clear()
+        self.btn_link.setEnabled(False)
+        self.btn_quick_scan.setEnabled(False)
+        self.btn_pick_folder.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        self.progress.setRange(0, 0)
+        self.progress.setVisible(True)
+        self.state_pill.setText(t("Taranıyor"))
+        self.state_pill.set_tone("info")
+        self.status_label.setText(t("Klasörler taranıyor…"))
+
+        worker = ModelScanWorker(roots, parent=self)
+        worker.progress.connect(self._on_scan_progress)
+        worker.finished_ok.connect(self._on_scan_done)
+        worker.failed.connect(self._on_scan_failed)
+        worker.finished.connect(self._on_worker_finished)
+        self._worker = worker
+        worker.start()
+
+    def _on_stop_scan(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_cancel()
+            self.status_label.setText(t("Arama durduruluyor…"))
+            self.btn_stop.setEnabled(False)
+
+    def _stop_worker_sync(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_cancel()
+            self._worker.wait(2000)
+
+    def _on_worker_finished(self) -> None:
+        worker = self.sender()
+        if self._worker is worker:
+            self._worker = None
+        if worker is not None:
+            worker.deleteLater()
+
+    def _on_scan_progress(self, path_text: str) -> None:
+        short = path_text if len(path_text) <= 84 else "…" + path_text[-83:]
+        self.status_label.setText(t("Taranıyor: {path}", path=short))
+
+    def _on_scan_failed(self, message: str) -> None:
+        self.progress.setVisible(False)
+        self.btn_quick_scan.setEnabled(True)
+        self.btn_pick_folder.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.state_pill.setText(t("Hata"))
+        self.state_pill.set_tone("danger")
+        self.status_label.setText(message)
+
+    def _on_scan_done(self, discovered: list) -> None:
+        self.progress.setVisible(False)
+        self.btn_quick_scan.setEnabled(True)
+        self.btn_pick_folder.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.populate_results(discovered)
+
+    def populate_results(self, discovered: list) -> None:
+        self.results_list.blockSignals(True)
+        self.results_list.clear()
+        for entry in discovered:
+            mb = entry.size_bytes / (1024 * 1024)
+            size_txt = f"{mb / 1024:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+            kind = entry.category.upper()
+            linked_tag = f"  [{t('Zaten bağlı')}]" if entry.already_linked else ""
+            text = f"{entry.label} ({kind} · {size_txt}){linked_tag}\n{entry.path}"
+            item = QListWidgetItem(text)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Unchecked if entry.already_linked else Qt.CheckState.Checked
+            )
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            self.results_list.addItem(item)
+        self.results_list.blockSignals(False)
+
+        if not discovered:
+            self.state_pill.setText(t("Bulunamadı"))
+            self.state_pill.set_tone("warning")
+            self.status_label.setText(
+                t("Desteklenen model bulunamadı. Farklı bir klasör seçip tekrar deneyebilirsiniz.")
+            )
+        else:
+            self.state_pill.setText(t("{n} bulundu", n=len(discovered)))
+            self.state_pill.set_tone("success")
+            self.status_label.setText(
+                t("{n} eşleşen model bulundu. Bağlamak istediklerinizi seçin.", n=len(discovered))
+            )
+        self._sync_link_button()
+
+    def _sync_link_button(self) -> None:
+        checked = sum(
+            1
+            for i in range(self.results_list.count())
+            if self.results_list.item(i).checkState() == Qt.CheckState.Checked
+        )
+        self.btn_link.setEnabled(checked > 0)
+
+    def _on_link_selected(self) -> None:
+        from app import model_manager
+
+        linked = 0
+        errors: list[str] = []
+        for i in range(self.results_list.count()):
+            item = self.results_list.item(i)
+            if item.checkState() != Qt.CheckState.Checked:
+                continue
+            entry = item.data(Qt.ItemDataRole.UserRole)
+            try:
+                model_manager.link_local_model(entry.category, entry.engine_key, entry.path)
+                linked += 1
+            except Exception as exc:
+                errors.append(f"{entry.label}: {exc}")
+        self._linked_count = linked
+        if errors:
+            self.state_pill.setText(t("Hata"))
+            self.state_pill.set_tone("danger")
+            self.status_label.setText("\n".join(errors[:3]))
+            return
+        self.accept()

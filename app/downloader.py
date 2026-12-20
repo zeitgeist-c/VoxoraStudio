@@ -19,6 +19,7 @@ Desen WordArc'ta sınanmıştır:
 from __future__ import annotations
 from i18n import t
 
+import fnmatch
 import http.client
 import json
 import logging
@@ -309,11 +310,26 @@ def download_hf_model(
     siblings = manifest.get("siblings") or []
     wanted = list(allow_patterns or [row.get("rfilename", "") for row in siblings])
 
+    def _is_glob(pattern: str) -> bool:
+        return any(ch in pattern for ch in ("*", "?", "["))
+
+    exact_patterns = [p for p in wanted if p and not _is_glob(p)]
+    glob_patterns = [p for p in wanted if p and _is_glob(p)]
+
     rows = []
+    matched_names: set[str] = set()
     for row in siblings:
         name = str(row.get("rfilename") or "")
-        if name not in wanted:
+        if not name:
             continue
+        is_exact = name in exact_patterns
+        is_glob_match = any(
+            fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(PurePosixPath(name).name, pat)
+            for pat in glob_patterns
+        )
+        if not (is_exact or is_glob_match):
+            continue
+        matched_names.add(name)
         size = int(row.get("size") or 0)
         sha = ""
         lfs = row.get("lfs")
@@ -321,10 +337,10 @@ def download_hf_model(
             sha = str(lfs.get("sha256") or "")
             size = int(lfs.get("size") or size)
         rows.append({"path": name, "size": size, "sha256": sha})
-    missing = [name for name in wanted if name not in {r["path"] for r in rows}]
+    missing = [name for name in exact_patterns if name not in matched_names]
     if missing:
         raise DownloadError(
-            "Model deposunda beklenen dosyalar yok: " + ", ".join(missing[:4])
+            t("Model deposunda beklenen dosyalar yok: {files}", files=", ".join(missing[:4]))
         )
     if not rows:
         raise DownloadError(t("Model deposunda indirilecek dosya bulunamadı: {repo_id}", repo_id=repo_id))
@@ -393,6 +409,11 @@ def _hf_manifest(repo_id: str) -> dict:
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise DownloadError(t("Model deposu bulunamadı: {repo_id}", repo_id=repo_id)) from None
+        if exc.code in (401, 403):
+            raise DownloadError(
+                t("Model deposuna erişim reddedildi ({code}): {repo}. Gerekirse HF_TOKEN ayarlayın.",
+                  code=exc.code, repo=repo_id)
+            ) from None
         raise DownloadError(t("Model bilgisi alınamadı ({code}): {repo}", code=exc.code, repo=repo_id)) from None
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         raise DownloadError(

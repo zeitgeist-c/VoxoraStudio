@@ -177,7 +177,7 @@ class SttLayoutBUiTests(unittest.TestCase):
 
     def test_models_page_has_tts_and_stt_grids_and_filters(self):
         win, _ = self._window({"ui_language": "tr"})
-        self.assertEqual(len(win._model_cards), 5)
+        self.assertEqual(len(win._model_cards), 3)
         self.assertEqual(len(win._stt_model_cards), 7)
         win._switch_models_category("STT")
         self.assertTrue(win._btn_models_stt.isChecked())

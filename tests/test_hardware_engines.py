@@ -68,7 +68,7 @@ class EngineRegistryTests(unittest.TestCase):
     def test_engines_in_order(self):
         self.assertEqual(
             engines.keys(),
-            ("ema", "ahenk_cep", "chatterbox", "voxcpm2", "ahenk_tts"),
+            ("ema", "chatterbox", "voxcpm2"),
         )
         self.assertEqual(engines.ordered()[0].key, "ema")
 

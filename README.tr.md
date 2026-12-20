@@ -4,7 +4,7 @@
 
 **Metni yaz, sesi seç, dinle. Hiçbir şey makineden çıkmaz.**
 
-VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur: metinden sese ve sesten yazıya tek pencerede. Kurulumla **EMA Lightning** gelir — Türkçe, tek ses, 48 kHz, CPU'da bile hızlı. **Chatterbox Multilingual V3** (23 dil ve ses klonlama), **VoxCPM2** (30 dil ve ses tasarımı), **Ahenk Cep** (Türkçe, CPU) ve **Ahenk TTS** (Türkçe, CUDA) ile yedi sesten yazıya modeli yalnız istersen uygulama içinden indirilir.
+VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur: metinden sese, sesten yazıya ve çevrimdışı FFmpeg medya araçları tek pencerede. Kurulumla **EMA Lightning** gelir — Türkçe, tek ses, 48 kHz, CPU'da bile hızlı. **Chatterbox Multilingual V3** (23 dil ve ses klonlama) ve **VoxCPM2** (30 dil ve ses tasarımı) ile yedi sesten yazıya modeli yalnız istersen uygulama içinden indirilir. İstersen diskteki mevcut modelleri tarayıp yeniden indirmeden bağlayabilirsin.
 
 ![VoxoraStudio · Üretim](./docs/screenshots/01-production.png)
 
@@ -33,12 +33,14 @@ VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur
 
 | Yetenek | Ayrıntı |
 |---|---|
-| **Beş ses motoru, seçim senin** | EMA uygulamayla gelir; Chatterbox V3, VoxCPM2, Ahenk Cep ve Ahenk TTS Modeller sekmesinden indirilir. Arka planda hiçbir şey inmez |
+| **Üç ses motoru, seçim senin** | EMA uygulamayla gelir; Chatterbox V3 ve VoxCPM2 Modeller sekmesinden indirilir. Arka planda hiçbir şey inmez |
 | **Sesten yazıya (STT)** | Üretim içindeki `TTS ⇄ STT` geçişinin ardında yedi yerel model; dosya seç veya mikrofondan kaydet |
+| **Çevrimdışı medya araçları** | Araçlar Stüdyosu'nda sekiz gömülü FFmpeg aracı: Opus sıkıştırma, Video → Ses, Biçim Dönüştürücü, Kırp & Böl, Birleştir, Sesi İyileştir, Hız & Tempo ve Dublaj & Altyazı |
+| **Yerel model yeniden kullanımı** | `Modelleri Bul` Hugging Face önbelleğini ve yerel klasörleri tarayarak mevcut TTS/STT ağırlıklarını yeniden indirmeden bağlar |
 | **Altyazı dışa aktarma** | Tek dökümden TXT, SRT, VTT ve JSON; zaman damgası modelin yeteneğine göre üretilir, model üretemiyorsa seçenek kendini kilitler |
 | **Ses klonlama** | 5–20 saniyelik referans örnek; Chatterbox V3 ve VoxCPM2 |
-| **Ses tasarımı** | referans ses olmadan, yazılı tarifle yeni ses (VoxCPM2 ve Ahenk TTS) |
-| **Donanım kapısı** | CUDA isteyen motorlar (VoxCPM2, Ahenk TTS, Qwen3-ASR) diğer makinelerde kapalı kalır ve kart nedeni yazar |
+| **Ses tasarımı** | referans ses olmadan, yazılı tarifle yeni ses (VoxCPM2) |
+| **Donanım kapısı** | CUDA isteyen motorlar (VoxCPM2, Qwen3-ASR) diğer makinelerde kapalı kalır ve kart nedeni yazar |
 | **İnce ayar** | dil, hız, ifade, netlik, yaratıcılık, tekrar azaltma ve hazır ayarlar |
 | **Uzun metin parçalama** | parçalara böl, parça başına işle, başlamadan süre tahmini |
 | **WAV + MP3 + OPUS** | ffmpeg üzerinden biçime göre kalite seçimi |
@@ -102,32 +104,35 @@ Silmek dosyaları yok etmek yerine Geri Dönüşüm Kutusu'na taşır. Her kayı
 
 ![Araçlar](./docs/screenshots/03-tools.png)
 
-Tek sayfa değil, iki yardımcı.
+Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gruplanmış bir **Araçlar Stüdyosu** — yükleme yok, ek Python bağımlılığı yok.
 
-**Sıkıştır (Opus)**
-- Kaynak dosyalar: WAV, MP3, FLAC, OGG. `Dosya Ekle`, `Listeyi Temizle`.
-- Bitrate seçimi — `Normal (48 kbps)` ve üst seçenekler.
-- `Sonuçlar` neyin nereye üretildiğini gösterir.
+| Grup | Araç | Ne yapar |
+|---|---|---|
+| **Dönüşüm** | Sıkıştır (Opus) | WAV, MP3, FLAC veya OGG dosyalarını seçilebilir bit hızıyla (`Normal 48 kbps` ve üstü) Opus'a küçültür |
+| **Dönüşüm** | Video → Ses | MP4, MKV, MOV, WebM, AVI, M4V veya TS içinden ses izini çıkarır |
+| **Dönüşüm** | Biçim Dönüştür | WAV, MP3, Opus, FLAC ve M4A arasında dönüştürür |
+| **Düzenle & İyileştir** | Kırp & Böl | başlangıç/bitiş aralığını keser veya eşit parçalara böler |
+| **Düzenle & İyileştir** | Birleştir | birden çok ses dosyasını sırayla birleştirir |
+| **Düzenle & İyileştir** | Sesi İyileştir | konuşma düzeylerini temizler ve dengeler |
+| **Düzenle & İyileştir** | Hız & Tempo | perde bozulmadan oynatma temposunu ayarlar |
+| **Video & Sistem** | Dublaj & Altyazı | videoya ses ve/veya `.srt` / `.vtt` altyazı gömer |
+| **Video & Sistem** | Sistem Bilgisi | motor kullanılabilirliği, aygıt ve motoru açmadan önce denetlenen donanım bilgileri |
 
-**Sistem Bilgisi** — motor kullanılabilirliği, aygıt ve uygulamanın motoru açmadan önce denetlediği donanım bilgileri.
-
-Sıkıştırma paketteki ffmpeg ile yerelde çalışır; yükleme yok, üçüncü taraf yeniden kodlama yok.
+Dosyayı herhangi bir panelin bırakma alanına sürükle, ayarları düzenle, işlemi çalıştır ve sonucu pencereden çıkmadan gör.
 
 ### 4. Modeller
 
 ![Modeller](./docs/screenshots/04-models.png)
 
-İki sütunlu kompakt kart ızgarası: üstünde `Ses Üretim · TTS (5) / Sesten Yazıya · STT (7)` kategori geçişi ve `Tümü / Türkçe / İngilizce` dil süzgeci durur. Her kartta dil, kalite, donanım ve hız rozetleri ile bir durum rozeti var.
+İki sütunlu kompakt kart ızgarası: üstünde `Ses Üretim · TTS (3) / Sesten Yazıya · STT (7)` kategori geçişi ve `Tümü / Türkçe / İngilizce` dil süzgeci durur. Her kartta dil, kalite, donanım ve hız rozetleri ile bir durum rozeti var.
 
 **Ses motorları**
 
 | Motor | Boyut | Diller | Durum |
 |---|---|---|---|
 | **EMA Lightning** | 44 MB | 1 (Türkçe) | uygulamayla kurulu |
-| **Ahenk Cep** | 415 MB | 1 (Türkçe) | motor paketi henüz yayınlanmadı |
 | **Chatterbox Multilingual V3** | 3,5 GB | 23, ses klonlama dahil | indirilmedi |
 | **VoxCPM2** | 5,2 GB | 30, ses tasarımı dahil | motor paketi henüz yayınlanmadı |
-| **Ahenk TTS (VoxCPM2 TR)** | 5,2 GB | 1 (Türkçe) | motor paketi henüz yayınlanmadı |
 
 **Sesten yazıya modelleri**
 
@@ -145,7 +150,7 @@ Her kartta durum rozeti — `Kurulu (programla gelir)`, `İndirilmedi`, `Henüz 
 
 Yalnız CUDA'lı motorlar donanıma bağlı: *"Yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır. Bu bilgisayarda NVIDIA ekran kartı / CUDA bulunamadı."* Kart, çalışmayacak bir indirme sunmak yerine bunu açıkça söyler. Cohere Transcribe Hugging Face hesap onayı ister; ortamda `HF_TOKEN` tanımlıysa uygulama anahtarı yalnız `huggingface.co` adresine gönderir, dosyaya hiç yazmaz.
 
-**Model klasörü** alt şeridi ağırlıkların nerede durduğunu, ne kadar yer tuttuğunu (`Kullanılan: 33 MB`) ve boş alanı gösterir; `Klasörü aç` / `Yenile` ile. Kurulum ve kaldırma bu klasöre dokunmaz, yani indirilen motorlar güncellemelerden sağ çıkar.
+**Model klasörü** alt şeridi ağırlıkların nerede durduğunu, ne kadar yer tuttuğunu (`Kullanılan: 33 MB`) ve boş alanı gösterir; `Klasörü aç`, `Modelleri Bul` ve `Yenile` ile. `Modelleri Bul` Hugging Face önbelleğini ve yaygın yerel klasörleri tarayarak önceden indirilmiş TTS/STT modellerini kopyalamadan veya yeniden indirmeden yerinde bağlar. Kurulum ve kaldırma bu klasöre dokunmaz, yani indirilen motorlar güncellemelerden sağ çıkar.
 
 ### 5. Ayarlar
 
@@ -188,10 +193,8 @@ Kurulum masaüstü ve Başlat Menüsü kısayolları oluşturur. Kaldırmada aya
 | Motor | Diller | Ses klonlama | Ses tasarımı | Donanım |
 |---|---|---|---|---|
 | **EMA Lightning** | Türkçe | yok (tek sabit ses) | yok | CPU, uygulamayla gelir |
-| **Ahenk Cep** | Türkçe | yok | yok (duygu/stil) | CPU |
 | **Chatterbox Multilingual V3** | 23 | var | yok | CPU çalışır; uzun metinde yavaş |
 | **VoxCPM2** | 30 | var | var | NVIDIA/CUDA gerekir |
-| **Ahenk TTS (VoxCPM2 TR)** | Türkçe | yok | var (6 duygu + gülme) | NVIDIA/CUDA gerekir |
 
 Hiçbiri `İndir` düğmesine basmadan inmez. Her kart indirme başlamadan boyutu ve gereksinimi yazar.
 
@@ -251,7 +254,7 @@ Duman testi ve paketleme:
 ## Bilinmesi gereken sınırlar
 
 - EMA Lightning yalnız Türkçe ve tek ses. Amaç zaten bu — hızlı ve her zaman hazır yol.
-- VoxCPM2 ve Ahenk TTS AMD veya Intel GPU'da kullanılamaz; kart, aksini iddia etmek yerine indirmeyi kapatır. Qwen3-ASR da CUDA ister.
+- VoxCPM2 AMD veya Intel GPU'da kullanılamaz; kart, aksini iddia etmek yerine indirmeyi kapatır. Qwen3-ASR da CUDA ister.
 - balbal-v2 ve balbal-v2-manas zaman damgası üretmez; bu modellerde SRT ve VTT dışa aktarımı kapalı kalır.
 - Parakeet v3 ve Cohere Transcribe Türkçeyi kapsamaz; her kartın dil rozeti bunu yazar.
 - Chatterbox CPU'da uzun metinde yavaştır; başlamadan parça ilerlemesi ve süre tahmini gösterilir.

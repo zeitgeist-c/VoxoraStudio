@@ -130,23 +130,52 @@ class UxFixesTests(unittest.TestCase):
         self.assertIn("tepsi", calls[0][1].lower())
         i18n.set_language("en")
 
-    def test_ahenk_and_chatterbox_v3_registry_contracts(self):
+    def test_ahenk_removed_and_chatterbox_v3_registry_contract(self):
         from app import engines
 
-        cep = engines.spec("ahenk_cep")
-        self.assertFalse(cep.requires_cuda)
-        self.assertTrue(cep.cpu_ok)
-        self.assertEqual(cep.languages, ("tr",))
-
-        tts = engines.spec("ahenk_tts")
-        self.assertTrue(tts.requires_cuda)
-        self.assertFalse(tts.cpu_ok)
-        ok, _ = engines.availability(tts, cuda=False, disk_free_gb=500.0)
-        self.assertFalse(ok)
+        self.assertNotIn("ahenk_cep", engines.ENGINES)
+        self.assertNotIn("ahenk_tts", engines.ENGINES)
+        self.assertEqual(engines.spec("ahenk_cep").key, engines.DEFAULT_ENGINE)
+        self.assertEqual(engines.spec("ahenk_tts").key, engines.DEFAULT_ENGINE)
 
         cb = engines.spec("chatterbox")
         self.assertIn("V3", cb.label)
         self.assertEqual(len(cb.languages), 23)
+
+    def test_buttons_not_stretched_and_scan_button_present(self):
+        from PyQt6.QtWidgets import QSizePolicy
+        from app.widgets import ActionButton
+
+        btn = ActionButton("Test")
+        self.assertEqual(btn.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Maximum)
+        icon_btn = ActionButton("", variant="icon")
+        self.assertEqual(icon_btn.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Fixed)
+
+        win, _ = self._window({"ui_language": "tr"})
+        self.assertTrue(hasattr(win, "btn_model_scan"))
+        self.assertEqual(
+            win.btn_compress_start.sizePolicy().horizontalPolicy(),
+            QSizePolicy.Policy.Maximum,
+        )
+        self.assertEqual(
+            win.btn_settings_save.sizePolicy().horizontalPolicy(),
+            QSizePolicy.Policy.Maximum,
+        )
+        self.assertLessEqual(win.btn_compress_start.sizeHint().width(), 320)
+        self.assertLessEqual(win.btn_settings_save.sizeHint().width(), 220)
+
+    def test_qt_button_translator_localizes_standard_buttons(self):
+        import i18n
+
+        tr = main_window._VoxoraButtonTranslator()
+        i18n.set_language("tr")
+        self.assertEqual(tr.translate("QPlatformTheme", "OK"), "Tamam")
+        self.assertEqual(tr.translate("QDialogButtonBox", "Yes"), "Evet")
+        self.assertEqual(tr.translate("QDialogButtonBox", "No"), "Hayır")
+        i18n.set_language("en")
+        self.assertEqual(tr.translate("QPlatformTheme", "OK"), "OK")
+        self.assertEqual(tr.translate("QDialogButtonBox", "Yes"), "Yes")
+        self.assertEqual(tr.translate("QDialogButtonBox", "No"), "No")
 
 
 if __name__ == "__main__":

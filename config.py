@@ -11,13 +11,10 @@ DEFAULT_CFG_WEIGHT = 0.5
 # Ses motoru seçenekleri
 # - chatterbox: Chatterbox Multilingual V3 (23 dil + referans sesle klonlama)
 # - ema: EMA Lightning (yalnız Türkçe, tek ses, ~34 MB, CPU'da bile hızlı)
-# - ahenk_cep: Ahenk Cep (yalnız Türkçe, duygu/stil, ~34 MB, CPU)
-# - ahenk_tts: Ahenk TTS (VoxCPM2 Türkçe LoRA, yalnız CUDA)
+# - voxcpm2: VoxCPM2 (30 dil, ses tasarımı, yalnız CUDA)
 ENGINE_CHATTERBOX = "chatterbox"
 ENGINE_EMA = "ema"
-ENGINE_AHENK_CEP = "ahenk_cep"
 ENGINE_VOXCPM2 = "voxcpm2"
-ENGINE_AHENK_TTS = "ahenk_tts"
 # Varsayılan, paketle gelen ve her bilgisayarda çalışan motordur; yetkili kaynak
 # ``app.engines.DEFAULT_ENGINE``. Buradaki değer onunla aynı olmalı: arayüz
 # "Ayarları sıfırla"da bu sabiti kullanır, ayrışırsa sıfırlama indirilebilir
@@ -25,10 +22,8 @@ ENGINE_AHENK_TTS = "ahenk_tts"
 DEFAULT_ENGINE = ENGINE_EMA
 VALID_ENGINES = (
     ENGINE_EMA,
-    ENGINE_AHENK_CEP,
     ENGINE_CHATTERBOX,
     ENGINE_VOXCPM2,
-    ENGINE_AHENK_TTS,
 )
 
 # Chunking

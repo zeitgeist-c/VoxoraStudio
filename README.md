@@ -4,7 +4,7 @@
 
 **Type text, pick a voice, hear it. Nothing leaves your machine.**
 
-VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-to-speech and speech-to-text in one window. The installer ships with **EMA Lightning** — Turkish, single voice, 48 kHz, fast even on CPU. **Chatterbox Multilingual V3** (23 languages plus voice cloning), **VoxCPM2** (30 languages plus voice design), **Ahenk Cep** (Turkish, CPU) and **Ahenk TTS** (Turkish, CUDA), together with seven speech-to-text models, are downloaded from inside the app, only if you want them.
+VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-to-speech, speech-to-text, and offline FFmpeg media tools in one window. The installer ships with **EMA Lightning** — Turkish, single voice, 48 kHz, fast even on CPU. **Chatterbox Multilingual V3** (23 languages plus voice cloning) and **VoxCPM2** (30 languages plus voice design), together with seven speech-to-text models, are downloaded from inside the app, only if you want them. You can also scan your disk to reuse already-downloaded models without downloading them again.
 
 ![VoxoraStudio · Production](./docs/screenshots/01-production.png)
 
@@ -33,12 +33,14 @@ VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-t
 
 | Capability | Detail |
 |---|---|
-| **Five speech engines, you choose** | EMA ships with the app; Chatterbox V3, VoxCPM2, Ahenk Cep and Ahenk TTS download from the Models tab. Nothing downloads behind your back |
+| **Three speech engines, you choose** | EMA ships with the app; Chatterbox V3 and VoxCPM2 download from the Models tab. Nothing downloads behind your back |
 | **Speech-to-text (STT)** | Seven local models behind a `TTS ⇄ STT` switch inside Production; choose a file or record from the microphone |
+| **Offline media tools** | Eight bundled FFmpeg tools in Tools Studio: Opus compression, Video → Audio, Format Converter, Trim & Split, Merge Audio, Enhance Audio, Speed & Tempo, and Dubbing & Subtitles |
+| **Local model reuse** | `Find Models` scans Hugging Face cache and user folders to link existing TTS/STT weights without re-downloading |
 | **Subtitle export** | TXT, SRT, VTT and JSON from one transcript; timestamps are generated per model capability and the option locks itself when a model cannot produce them |
 | **Voice cloning** | 5–20 second reference sample; Chatterbox V3 and VoxCPM2 |
-| **Voice design** | invent a voice from a written description, no reference audio (VoxCPM2 and Ahenk TTS) |
-| **Hardware gate** | CUDA-only engines (VoxCPM2, Ahenk TTS, Qwen3-ASR) stay disabled on other machines and the card states why |
+| **Voice design** | invent a voice from a written description, no reference audio (VoxCPM2) |
+| **Hardware gate** | CUDA-only engines (VoxCPM2, Qwen3-ASR) stay disabled on other machines and the card states why |
 | **Fine control** | language, speed, expression, clarity, creativity, repetition reduction, plus presets |
 | **Long-text chunking** | split, process per chunk, with a duration estimate before you start |
 | **WAV + MP3 + OPUS** | format-aware quality selection through ffmpeg |
@@ -102,32 +104,35 @@ Deleting moves files to the Recycle Bin rather than destroying them. Each entry 
 
 ![Tools](./docs/screenshots/03-tools.png)
 
-Two utilities rather than one page.
+A grouped **Tools Studio** running entirely offline through the bundled `ffmpeg.exe` / `ffprobe.exe` — no upload, no extra Python dependencies.
 
-**Compress (Opus)**
-- Source files: WAV, MP3, FLAC, OGG. `Add File`, `Clear List`.
-- Bitrate selection — `Normal (48 kbps)` and the higher options.
-- `Results` shows what was produced where.
+| Group | Tool | What it does |
+|---|---|---|
+| **Conversion** | Compress (Opus) | shrink WAV, MP3, FLAC or OGG to Opus at selectable bitrates (`Normal 48 kbps` and up) |
+| **Conversion** | Video → Audio | extract audio tracks from MP4, MKV, MOV, WebM, AVI, M4V or TS |
+| **Conversion** | Convert Format | convert between WAV, MP3, Opus, FLAC and M4A |
+| **Edit & Enhance** | Trim & Split | cut a start/end range or split into equal segments |
+| **Edit & Enhance** | Merge | concatenate multiple audio files in order |
+| **Edit & Enhance** | Enhance Audio | clean up and normalize speech levels |
+| **Edit & Enhance** | Speed & Tempo | adjust playback tempo without pitch distortion |
+| **Video & System** | Dubbing & Subtitles | mux audio and/or `.srt` / `.vtt` subtitles into a video |
+| **Video & System** | System Info | engine availability, device, and hardware facts checked before enabling an engine |
 
-**System info** — engine availability, device, and the hardware facts the app checks before enabling an engine.
-
-Compression runs locally through the bundled ffmpeg; no upload, no re-encoding by a third party.
+Drag files onto any panel's drop zone, tweak settings, run the action, and inspect the result without leaving the window.
 
 ### 4. Models
 
 ![Models](./docs/screenshots/04-models.png)
 
-A two-column grid of compact cards: a `TTS Models (5) / STT Models (7)` category switch and an `All / Turkish / English` language filter sit above it. Every card carries badges — language, quality, hardware and speed — and a state pill.
+A two-column grid of compact cards: a `TTS Models (3) / STT Models (7)` category switch and an `All / Turkish / English` language filter sit above it. Every card carries badges — language, quality, hardware and speed — and a state pill.
 
 **Speech engines**
 
 | Engine | Size | Languages | State |
 |---|---|---|---|
 | **EMA Lightning** | 44 MB | 1 (Turkish) | installed with the app |
-| **Ahenk Cep** | 415 MB | 1 (Turkish) | package not published yet |
 | **Chatterbox Multilingual V3** | 3.5 GB | 23, plus voice cloning | not downloaded |
 | **VoxCPM2** | 5.2 GB | 30, plus voice design | package not published yet |
-| **Ahenk TTS (VoxCPM2 TR)** | 5.2 GB | 1 (Turkish) | package not published yet |
 
 **Speech-to-text models**
 
@@ -145,7 +150,7 @@ Each card shows a state badge — `Installed (ships with the program)`, `Not dow
 
 CUDA-only engines are gated on hardware: *"Runs only on computers with an NVIDIA graphics card. No NVIDIA graphics card / CUDA found on this computer."* The card says so plainly instead of offering a download that could not run. Cohere Transcribe needs a Hugging Face account approval; set `HF_TOKEN` in the environment and the app sends it to `huggingface.co` only — the token is never written to disk.
 
-The **Model folder** footer shows where weights live, how much space they take (`Used: 33 MB`), free disk space, and `Open folder` / `Refresh`. Installation and uninstallation never touch this folder, so downloaded engines survive updates.
+The **Model folder** footer shows where weights live, how much space they take (`Used: 33 MB`), free disk space, and `Open folder`, `Find Models`, and `Refresh`. `Find Models` scans your Hugging Face cache and common local folders so already-downloaded TTS/STT models can be linked in place without copying or re-downloading. Installation and uninstallation never touch this folder, so downloaded engines survive updates.
 
 ### 5. Settings
 
@@ -192,10 +197,8 @@ Extract `VoxoraStudio-<version>-portable.zip` to any writable folder and run `Vo
 | Engine | Languages | Voice cloning | Voice design | Hardware |
 |---|---|---|---|---|
 | **EMA Lightning** | Turkish | no (single fixed voice) | no | CPU, ships with the app |
-| **Ahenk Cep** | Turkish | no | no (emotion/style) | CPU |
 | **Chatterbox Multilingual V3** | 23 | yes | no | CPU works; slower on long text |
 | **VoxCPM2** | 30 | yes | yes | NVIDIA/CUDA required |
-| **Ahenk TTS (VoxCPM2 TR)** | Turkish | no | yes (6 emotions + laughter) | NVIDIA/CUDA required |
 
 None of them is downloaded without you pressing `Download`. Every card states size and requirement before the download starts.
 
@@ -257,7 +260,7 @@ Smoke test and packaging:
 ## Limits worth knowing
 
 - EMA Lightning is Turkish only, with one voice. That is the point — it is the fast, always-available path.
-- VoxCPM2 and Ahenk TTS cannot be used on an AMD or Intel GPU; the card disables the download instead of pretending otherwise. Qwen3-ASR needs CUDA as well.
+- VoxCPM2 cannot be used on an AMD or Intel GPU; the card disables the download instead of pretending otherwise. Qwen3-ASR needs CUDA as well.
 - balbal-v2 and balbal-v2-manas do not emit timestamps, so SRT and VTT export stays disabled for them.
 - Parakeet v3 and Cohere Transcribe do not cover Turkish; each card states its language badge.
 - Chatterbox on CPU is slower on long text; chunk progress and a duration estimate are shown before you start.

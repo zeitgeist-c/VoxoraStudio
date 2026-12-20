@@ -262,51 +262,9 @@ class TTSEngine:
     def _select_engine(self) -> tuple[str, Engine]:
         if self.engine_name == "ema":
             return self._select_ema()
-        if self.engine_name == "ahenk_cep":
-            return self._select_ahenk_cep()
         if self.engine_name == "voxcpm2":
             return self._select_voxcpm2()
-        if self.engine_name == "ahenk_tts":
-            return self._select_ahenk_tts()
         return self._select_chatterbox()
-
-    # --- Ahenk Cep (indirilir, CPU) ------------------------------------------
-    def _select_ahenk_cep(self) -> tuple[str, Engine]:
-        from app import engine_pack, ahenk_engine
-
-        if not engine_pack.add_engine_to_path("ahenk_cep"):
-            raise RuntimeError(
-                "Ahenk Cep motor dosyaları kurulu değil. "
-                "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
-            )
-        self._status("Ahenk Cep motoru hazırlanıyor (CPU)…")
-        adapter = ahenk_engine.AhenkCepAdapter(
-            status_callback=self._status, device="cpu"
-        ).load()
-        return "cpu", adapter
-
-    # --- Ahenk TTS (indirilir, yalnız CUDA) ----------------------------------
-    def _select_ahenk_tts(self) -> tuple[str, Engine]:
-        from app import hardware
-
-        profile = hardware.detect()
-        if not profile.cuda:
-            raise RuntimeError(
-                "Ahenk TTS (VoxCPM2 TR) yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır. "
-                "Bu bilgisayarda CUDA bulunamadı."
-            )
-        from app import engine_pack, ahenk_engine
-
-        if not engine_pack.add_engine_to_path("ahenk_tts"):
-            raise RuntimeError(
-                "Ahenk TTS motor dosyaları kurulu değil. "
-                "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
-            )
-        self._status("Ahenk TTS (VoxCPM2 TR) modeli CUDA üzerinde yükleniyor…")
-        adapter = ahenk_engine.AhenkTtsAdapter(
-            status_callback=self._status, device="cuda"
-        ).load()
-        return "cuda", adapter
 
     # --- EMA (paketle gelir, torch yok) --------------------------------------
     def _select_ema(self) -> tuple[str, Engine]:

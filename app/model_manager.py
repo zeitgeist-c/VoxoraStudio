@@ -40,6 +40,11 @@ __all__ = [
     "stt_state_for",
     "install_stt_engine",
     "remove_stt_engine",
+    "custom_model_paths",
+    "linked_path",
+    "is_linked",
+    "link_local_model",
+    "unlink_local_model",
 ]
 
 #: engine whose files ship in the package (no download needed).
@@ -91,14 +96,99 @@ def urls_for(engine: str) -> tuple[str, str]:
     return url, weights
 
 
+def custom_model_paths() -> dict[str, dict[str, str]]:
+    """Return user-linked external model directories from settings.json."""
+    import app_state
+
+    settings = app_state.load_settings()
+    raw = settings.get("custom_model_paths")
+    result: dict[str, dict[str, str]] = {"tts": {}, "stt": {}}
+    if isinstance(raw, dict):
+        for cat in ("tts", "stt"):
+            sub = raw.get(cat)
+            if isinstance(sub, dict):
+                result[cat] = {str(k): str(v) for k, v in sub.items() if v}
+    return result
+
+
+def linked_path(category: str, engine_key: str) -> Path | None:
+    """Return validated external model path if linked and still present on disk."""
+    from app import model_scanner
+
+    cat = (category or "").strip().lower()
+    raw = custom_model_paths().get(cat, {}).get(engine_key, "")
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.is_dir() and model_scanner.matches_model_dir(cat, engine_key, candidate):
+        return candidate
+    return None
+
+
+def is_linked(category: str, engine_key: str) -> bool:
+    """Return True when an engine is configured to use a linked external folder."""
+    cat = (category or "").strip().lower()
+    return bool(custom_model_paths().get(cat, {}).get(engine_key, ""))
+
+
+def link_local_model(category: str, engine_key: str, folder: Path | str) -> Path:
+    """Validate and save a local external folder as the weight path for an engine."""
+    import app_state
+    from app import model_scanner
+
+    cat = (category or "").strip().lower()
+    if cat not in ("tts", "stt"):
+        raise ValueError(f"Unsupported model category: {category!r}")
+    resolved = Path(folder).resolve()
+    if not model_scanner.matches_model_dir(cat, engine_key, resolved):
+        raise ValueError(
+            t("Seçilen klasör bu model için beklenen dosyaları içermiyor: {path}", path=str(resolved))
+        )
+    settings = app_state.load_settings()
+    mapping = settings.get("custom_model_paths")
+    if not isinstance(mapping, dict):
+        mapping = {}
+    cat_map = mapping.get(cat)
+    if not isinstance(cat_map, dict):
+        cat_map = {}
+    cat_map[engine_key] = str(resolved)
+    mapping[cat] = cat_map
+    settings["custom_model_paths"] = mapping
+    app_state.save_settings(settings)
+    log.info("Yerel model bağlandı (%s/%s): %s", cat, engine_key, resolved)
+    return resolved
+
+
+def unlink_local_model(category: str, engine_key: str) -> None:
+    """Remove a linked external folder entry without touching files on disk."""
+    import app_state
+
+    cat = (category or "").strip().lower()
+    settings = app_state.load_settings()
+    mapping = settings.get("custom_model_paths")
+    if not isinstance(mapping, dict):
+        return
+    cat_map = mapping.get(cat)
+    if not isinstance(cat_map, dict) or engine_key not in cat_map:
+        return
+    cat_map.pop(engine_key, None)
+    mapping[cat] = cat_map
+    settings["custom_model_paths"] = mapping
+    app_state.save_settings(settings)
+    log.info("Yerel model bağlantısı kaldırıldı (%s/%s)", cat, engine_key)
+
+
 def weights_dir(engine: str) -> Path:
-    """Ağırlık klasörü: pakette gelen motor için paket içi, diğerleri kullanıcıda."""
+    """Ağırlık klasörü: pakette gelen motor için paket içi, bağlıysa dış yol, diğerleri kullanıcıda."""
     from app import paths as app_paths
 
     if engine == LOCAL_ENGINE:
         bundled = app_paths.bundled_models_dir() / "ema-onnx"
         if bundled.is_dir():
             return bundled
+    linked = linked_path("tts", engine)
+    if linked is not None:
+        return linked
     return app_paths.models_dir() / engine
 
 
@@ -133,6 +223,7 @@ class EngineState:
     size_label: str
     download_available: bool
     detail: str = ""
+    linked_path: str = ""
 
     @property
     def installed(self) -> bool:
@@ -172,6 +263,7 @@ def state_for(engine: str) -> EngineState:
         )
     elif spec.notice:
         detail = spec.notice
+    ext_path = linked_path("tts", spec.key)
     return EngineState(
         engine=spec.key,
         label=spec.label,
@@ -181,6 +273,7 @@ def state_for(engine: str) -> EngineState:
         size_label=spec.size_label(),
         download_available=available,
         detail=detail,
+        linked_path=str(ext_path) if ext_path is not None else "",
     )
 
 
@@ -267,6 +360,9 @@ def remove_engine(engine: str, *, remove_weights: bool = True) -> None:
             f"{spec.label} programla birlikte gelir ve kaldırılamaz."
         )
     engine_pack.remove_engine(engine)
+    if is_linked("tts", engine):
+        unlink_local_model("tts", engine)
+        return
     if remove_weights:
         import shutil
 
@@ -287,9 +383,12 @@ def _stt_pin_for(engine: str) -> dict:
 
 
 def stt_weights_dir(engine: str) -> Path:
-    """Folder holding downloaded STT model weights under user data."""
+    """Folder holding downloaded or linked STT model weights."""
     from app import paths as app_paths
 
+    linked = linked_path("stt", engine)
+    if linked is not None:
+        return linked
     return app_paths.models_dir() / "stt" / engine
 
 
@@ -317,6 +416,7 @@ def stt_state_for(engine: str) -> EngineState:
             "Hugging Face hesap onayı (HF_TOKEN) gerektirir. "
             + (spec.notice or "")
         ).strip()
+    ext_path = linked_path("stt", spec.key)
     return EngineState(
         engine=spec.key,
         label=spec.label,
@@ -326,6 +426,7 @@ def stt_state_for(engine: str) -> EngineState:
         size_label=spec.size_label(),
         download_available=bool(repo_id),
         detail=detail,
+        linked_path=str(ext_path) if ext_path is not None else "",
     )
 
 
@@ -364,7 +465,10 @@ def install_stt_engine(
 
 
 def remove_stt_engine(engine: str) -> None:
-    """Delete downloaded STT model weights from user data."""
+    """Delete downloaded STT model weights from user data, or unlink if external."""
+    if is_linked("stt", engine):
+        unlink_local_model("stt", engine)
+        return
     import shutil
 
     root = stt_weights_dir(engine)

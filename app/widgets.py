@@ -47,6 +47,7 @@ __all__ = [
     "WaveformView",
     "FormatTile",
     "SaveBanner",
+    "FileDropZone",
 ]
 
 
@@ -167,6 +168,7 @@ class ActionButton(QPushButton):
         super().__init__(text, parent)
         self.setObjectName("actionButton")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
         self._variant = "secondary"
         self._size = "medium"
@@ -234,9 +236,11 @@ class ActionButton(QPushButton):
             width = self._HEIGHTS[self._size]
             self.setMinimumWidth(width)
             self.setMaximumWidth(width)
+            self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         else:
             self.setMinimumWidth(0)
             self.setMaximumWidth(16777215)
+            self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
     def icon_name(self) -> str | None:
         return self._icon_name
@@ -830,3 +834,124 @@ class SaveBanner(QFrame):
         ):
             self.place()
         return super().eventFilter(watched, event)
+
+
+class FileDropZone(QFrame):
+    """Premium dashed drag-and-drop area with extension filtering and browse button."""
+
+    files_dropped = pyqtSignal(list)
+    browse_clicked = pyqtSignal()
+
+    def __init__(
+        self,
+        title: str,
+        subtitle: str = "",
+        browse_label: str = "",
+        *,
+        icon_name: str = "upload",
+        extensions: tuple[str, ...] = (),
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("fileDropZone")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAcceptDrops(True)
+        self.setProperty("dragActive", False)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._extensions = tuple(ext.lower() for ext in extensions)
+        self._icon_name = icon_name
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(16, 12, 16, 12)
+        row.setSpacing(12)
+
+        self.icon_label = QLabel(self)
+        self.icon_label.setObjectName("dropZoneIcon")
+        self.icon_label.setFixedSize(36, 36)
+        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.icon_label)
+
+        copy = QVBoxLayout()
+        copy.setContentsMargins(0, 0, 0, 0)
+        copy.setSpacing(2)
+        self.title_label = QLabel(title, self)
+        self.title_label.setObjectName("dropZoneTitle")
+        self.title_label.setWordWrap(True)
+        self.subtitle_label = QLabel(subtitle, self)
+        self.subtitle_label.setObjectName("dropZoneSubtitle")
+        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setVisible(bool(subtitle))
+        copy.addWidget(self.title_label)
+        copy.addWidget(self.subtitle_label)
+        row.addLayout(copy, stretch=1)
+
+        self.browse_button = ActionButton(
+            browse_label, self, variant="secondary", size="small", icon_name="file-add"
+        )
+        self.browse_button.setVisible(bool(browse_label))
+        self.browse_button.clicked.connect(self.browse_clicked.emit)
+        row.addWidget(self.browse_button)
+
+        self.refresh_icon()
+
+    def set_extensions(self, extensions: tuple[str, ...]) -> None:
+        self._extensions = tuple(ext.lower() for ext in extensions)
+
+    def set_text(self, title: str, subtitle: str = "", browse_label: str = "") -> None:
+        self.title_label.setText(title)
+        self.subtitle_label.setText(subtitle)
+        self.subtitle_label.setVisible(bool(subtitle))
+        if browse_label:
+            self.browse_button.setText(browse_label)
+            self.browse_button.setVisible(True)
+
+    def refresh_icon(self) -> None:
+        icon = _load_ui_icon(self._icon_name, "secondary")
+        if not icon.isNull():
+            self.icon_label.setPixmap(icon.pixmap(QSize(20, 20)))
+
+    def _matching_paths(self, mime_data) -> list[str]:
+        if mime_data is None or not mime_data.hasUrls():
+            return []
+        matched: list[str] = []
+        for url in mime_data.urls():
+            if not url.isLocalFile():
+                continue
+            local = url.toLocalFile()
+            if not local:
+                continue
+            if self._extensions and not any(local.lower().endswith(ext) for ext in self._extensions):
+                continue
+            matched.append(local)
+        return matched
+
+    def _set_drag_active(self, active: bool) -> None:
+        if bool(self.property("dragActive")) != active:
+            self.setProperty("dragActive", active)
+            _repolish(self)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if self._matching_paths(event.mimeData()):
+            self._set_drag_active(True)
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if self._matching_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self._set_drag_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        self._set_drag_active(False)
+        paths = self._matching_paths(event.mimeData())
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+            return
+        event.ignore()
