@@ -4,7 +4,7 @@
 
 **Metni yaz, sesi seç, dinle. Hiçbir şey makineden çıkmaz.**
 
-VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur: metinden sese, sesten yazıya ve çevrimdışı FFmpeg medya araçları tek pencerede. Kurulumla **EMA Lightning** gelir — Türkçe, tek ses, 48 kHz, CPU'da bile hızlı. **Chatterbox Multilingual V3** (23 dil ve ses klonlama) ve **VoxCPM2** (30 dil ve ses tasarımı) ile yedi sesten yazıya modeli yalnız istersen uygulama içinden indirilir. İstersen diskteki mevcut modelleri tarayıp yeniden indirmeden bağlayabilirsin.
+VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur: metinden sese, sesten yazıya ve çevrimdışı FFmpeg medya araçları tek pencerede. Kurulumla **EMA Lightning** gelir — Türkçe, tek ses, 48 kHz, CPU'da bile hızlı. **Chatterbox Multilingual V3** (23 dil ve ses klonlama), **VoxCPM2** (30 dil ve ses tasarımı) ve **Trendyol-TTS** (VoxCPM2 tabanlı Türkçe uzman model, aynı çalışma zamanını paylaşır) ile yedi sesten yazıya modeli yalnız istersen uygulama içinden indirilir. İstersen diskteki mevcut modelleri tarayıp yeniden indirmeden bağlayabilirsin.
 
 ![VoxoraStudio · Üretim](./docs/screenshots/01-production.png)
 
@@ -33,14 +33,14 @@ VoxoraStudio tamamen kendi bilgisayarında çalışan bir PyQt6 ses stüdyosudur
 
 | Yetenek | Ayrıntı |
 |---|---|
-| **Üç ses motoru, seçim senin** | EMA uygulamayla gelir; Chatterbox V3 ve VoxCPM2 Modeller sekmesinden indirilir. Arka planda hiçbir şey inmez |
+| **Dört ses motoru, seçim senin** | EMA uygulamayla gelir; Chatterbox V3, VoxCPM2 ve Trendyol-TTS (VoxCPM2 pip çalışma zamanını paylaşır) Modeller sekmesinden indirilir. Arka planda hiçbir şey inmez |
 | **Sesten yazıya (STT)** | Üretim içindeki `TTS ⇄ STT` geçişinin ardında yedi yerel model; dosya seç veya mikrofondan kaydet |
 | **Çevrimdışı medya araçları** | Araçlar Stüdyosu'nda sekiz gömülü FFmpeg aracı: Opus sıkıştırma, Video → Ses, Biçim Dönüştürücü, Kırp & Böl, Birleştir, Sesi İyileştir, Hız & Tempo ve Dublaj & Altyazı |
 | **Yerel model yeniden kullanımı** | `Modelleri Bul` Hugging Face önbelleğini ve yerel klasörleri tarayarak mevcut TTS/STT ağırlıklarını yeniden indirmeden bağlar |
 | **Altyazı dışa aktarma** | Tek dökümden TXT, SRT, VTT ve JSON; zaman damgası modelin yeteneğine göre üretilir, model üretemiyorsa seçenek kendini kilitler |
-| **Ses klonlama** | 5–20 saniyelik referans örnek; Chatterbox V3 ve VoxCPM2 |
-| **Ses tasarımı** | referans ses olmadan, yazılı tarifle yeni ses (VoxCPM2) |
-| **Donanım kapısı** | CUDA isteyen motorlar (VoxCPM2, Qwen3-ASR) diğer makinelerde kapalı kalır ve kart nedeni yazar |
+| **Ses klonlama** | 5–20 saniyelik referans örnek; Chatterbox V3, VoxCPM2 ve Trendyol-TTS |
+| **Ses tasarımı** | referans ses olmadan, yazılı tarifle yeni ses (VoxCPM2, Trendyol-TTS) |
+| **Donanım kapısı** | CUDA isteyen motorlar (VoxCPM2, Trendyol-TTS, Qwen3-ASR) diğer makinelerde kapalı kalır ve kart nedeni yazar |
 | **İnce ayar** | dil, hız, ifade, netlik, yaratıcılık, tekrar azaltma ve hazır ayarlar |
 | **Uzun metin parçalama** | parçalara böl, parça başına işle, başlamadan süre tahmini |
 | **WAV + MP3 + OPUS** | ffmpeg üzerinden biçime göre kalite seçimi |
@@ -164,7 +164,7 @@ Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gru
 
 ![Modeller](./docs/screenshots/04-models.png)
 
-İki sütunlu kompakt kart ızgarası: üstünde `Ses Üretim · TTS (3) / Sesten Yazıya · STT (7)` kategori geçişi ve `Tümü / Türkçe / İngilizce` dil süzgeci durur. Her kartta dil, kalite, donanım ve hız rozetleri ile bir durum rozeti var.
+İki sütunlu kompakt kart ızgarası: üstünde `Ses Üretim · TTS (4) / Sesten Yazıya · STT (7)` kategori geçişi ve `Tümü / Türkçe / İngilizce` dil süzgeci durur. Her kartta dil, kalite, donanım ve hız rozetleri ile bir durum rozeti var.
 
 **Ses motorları**
 
@@ -172,7 +172,8 @@ Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gru
 |---|---|---|---|
 | **EMA Lightning** | 44 MB | 1 (Türkçe) | uygulamayla kurulu |
 | **Chatterbox Multilingual V3** | 3,5 GB | 23, ses klonlama dahil | indirilmedi |
-| **VoxCPM2** | 5,2 GB | 30, ses tasarımı dahil | motor paketi henüz yayınlanmadı |
+| **VoxCPM2** | 5,2 GB | 30, ses tasarımı dahil | indirilmedi (CUDA gerekir; `voxcpm>=2.0` pip çalışma zamanı) |
+| **Trendyol-TTS** | 5,2 GB | 2 (Türkçe + İngilizce), ses klonlama ve tasarım | indirilmedi (CUDA gerekir; VoxCPM2 çalışma zamanını paylaşır) |
 
 **Sesten yazıya modelleri**
 
@@ -186,7 +187,7 @@ Paketteki `ffmpeg.exe` / `ffprobe.exe` ile tamamen çevrimdışı çalışan gru
 | **Qwen3-ASR 1.7B** | 3,4 GB | 30 | var (hizalayıcı) | yalnız CUDA |
 | **Cohere Transcribe 03-2026** | 2,4 GB | 14 (Türkçe yok) | var (10 ms) | GPU / ONNX, HF onaylı |
 
-Her kartta durum rozeti — `Kurulu (programla gelir)`, `İndirilmedi`, `Henüz yayınlanmadı` — ve `İndir` / `Kaldır` düğmeleri, STT kartlarında ayrıca `Seç` düğmesi var. NVIDIA kart isteyen STT modelinde durumun yerini `CUDA gerekir` alır.
+Her kartta durum rozeti — `Kurulu (programla gelir)`, `İndirilmedi` — ve `İndir` / `Kaldır` düğmeleri, STT kartlarında ayrıca `Seç` düğmesi var. NVIDIA kart isteyen STT modelinde durumun yerini `CUDA gerekir` alır.
 
 Yalnız CUDA'lı motorlar donanıma bağlı: *"Yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır. Bu bilgisayarda NVIDIA ekran kartı / CUDA bulunamadı."* Kart, çalışmayacak bir indirme sunmak yerine bunu açıkça söyler. Cohere Transcribe Hugging Face hesap onayı ister; ortamda `HF_TOKEN` tanımlıysa uygulama anahtarı yalnız `huggingface.co` adresine gönderir, dosyaya hiç yazmaz.
 
@@ -236,7 +237,8 @@ Kurulum masaüstü ve Başlat Menüsü kısayolları oluşturur. Kaldırmada aya
 |---|---|---|---|---|
 | **EMA Lightning** | Türkçe | yok (tek sabit ses) | yok | CPU, uygulamayla gelir |
 | **Chatterbox Multilingual V3** | 23 | var | yok | CPU çalışır; uzun metinde yavaş |
-| **VoxCPM2** | 30 | var | var | NVIDIA/CUDA gerekir |
+| **VoxCPM2** | 30 | var | var | NVIDIA/CUDA gerekir (`voxcpm>=2.0` pip çalışma zamanı) |
+| **Trendyol-TTS** | Türkçe + İngilizce | var | var | NVIDIA/CUDA gerekir (VoxCPM2 çalışma zamanını paylaşır) |
 
 Hiçbiri `İndir` düğmesine basmadan inmez. Her kart indirme başlamadan boyutu ve gereksinimi yazar.
 
@@ -296,7 +298,7 @@ Duman testi ve paketleme:
 ## Bilinmesi gereken sınırlar
 
 - EMA Lightning yalnız Türkçe ve tek ses. Amaç zaten bu — hızlı ve her zaman hazır yol.
-- VoxCPM2 AMD veya Intel GPU'da kullanılamaz; kart, aksini iddia etmek yerine indirmeyi kapatır. Qwen3-ASR da CUDA ister.
+- VoxCPM2 ve Trendyol-TTS AMD veya Intel GPU'da kullanılamaz; kartlar, aksini iddia etmek yerine indirmeyi kapatır. Qwen3-ASR da CUDA ister. `voxcpm>=2.0` pip çalışma zamanı kurulumu şu an Python 3.10–3.12 kaynak kurulumlarına yöneliktir (paketlenmiş/frozen derlemelerde çalışma zamanı pip kurulumu engellenir).
 - balbal-v2 ve balbal-v2-manas zaman damgası üretmez; bu modellerde SRT ve VTT dışa aktarımı kapalı kalır.
 - Parakeet v3 ve Cohere Transcribe Türkçeyi kapsamaz; her kartın dil rozeti bunu yazar.
 - Chatterbox CPU'da uzun metinde yavaştır; başlamadan parça ilerlemesi ve süre tahmini gösterilir.

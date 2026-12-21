@@ -15,13 +15,19 @@ böylece hem GUI hem komut satırı aynı yolu kullanır.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
+import os
+import subprocess
+import sys
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app import downloader, engine_pack, engines as engine_registry
-from app.operations import discard
+from app.operations import discard, discard_tree, staging_dir
 from i18n import t
 
 log = logging.getLogger(__name__)
@@ -75,6 +81,24 @@ def pins() -> dict:
 
 def _pin_for(engine: str) -> dict:
     return (pins().get("engines") or {}).get(engine) or {}
+
+
+def _runtime_engine_key(engine: str) -> str:
+    """Return the engine folder key holding the runtime (supports shared runtimes)."""
+    runtime = _pin_for(engine).get("runtime") or {}
+    shared = str(runtime.get("shared_engine") or "").strip()
+    return shared or engine
+
+
+def _pip_packages_for(engine: str) -> list[str]:
+    runtime = _pin_for(engine).get("runtime") or {}
+    raw = runtime.get("pip_packages") or []
+    return [str(pkg).strip() for pkg in raw if str(pkg).strip()]
+
+
+def _import_check_for(engine: str) -> str:
+    runtime = _pin_for(engine).get("runtime") or {}
+    return str(runtime.get("import_check") or "").strip()
 
 
 def urls_for(engine: str) -> tuple[str, str]:
@@ -196,10 +220,20 @@ def runtime_installed(engine: str) -> bool:
     """Motor çalışma zamanı kurulu mu? (Pakette gelen motor her zaman hazır.)"""
     if engine == LOCAL_ENGINE:
         return True
-    if not engine_pack.is_installed(engine):
-        return False
+    rt_key = _runtime_engine_key(engine)
     expected = str((_pin_for(engine).get("runtime") or {}).get("version") or "")
-    return not expected or engine_pack.installed_version(engine) == expected
+    if engine_pack.is_installed(rt_key) and (
+        not expected or engine_pack.installed_version(rt_key) == expected
+    ):
+        return True
+    import_name = _import_check_for(engine)
+    if import_name:
+        try:
+            if importlib.util.find_spec(import_name) is not None:
+                return True
+        except (ImportError, ValueError):
+            pass
+    return False
 
 
 def _weights_ready(engine: str) -> bool:
@@ -254,9 +288,10 @@ def state_for(engine: str) -> EngineState:
     runtime_ok = runtime_installed(engine)
     weights_ok = _weights_ready(engine) if engine != LOCAL_ENGINE else runtime_ok
     url, weights_repo = urls_for(engine)
-    available = bool(url and weights_repo) or spec.bundled
+    has_pip = bool(_pip_packages_for(engine))
+    available = bool((url or has_pip) and weights_repo) or spec.bundled
     detail = ""
-    if not spec.bundled and not url:
+    if not spec.bundled and not (url or has_pip):
         detail = (
             "Motor paketi bu sürümde henüz yayınlanmadı; "
             "yayınlandığında buradan indirilebilir."
@@ -277,6 +312,107 @@ def state_for(engine: str) -> EngineState:
     )
 
 
+def _install_pip_runtime(
+    rt_key: str,
+    packages: list[str],
+    *,
+    version: str,
+    on_progress=None,
+    should_stop=None,
+) -> None:
+    """Install engine Python dependencies into an isolated staging site-packages folder."""
+    if getattr(sys, "frozen", False):
+        raise downloader.DownloadError(
+            t(
+                "Paketli sürümde pip ile motor kurulumu yapılamaz. "
+                "Bu motoru kaynak koddan (Python 3.10–3.12) çalıştırabilir veya .vxp paketini bekleyebilirsiniz."
+            )
+        )
+    if any(pkg.lower().startswith("voxcpm") for pkg in packages):
+        ver = sys.version_info[:2]
+        if not ((3, 10) <= ver < (3, 13)):
+            raise downloader.DownloadError(
+                t(
+                    "VoxCPM2 için Python 3.10–3.12 gerekir (mevcut sürüm: {v}).",
+                    v=f"{ver[0]}.{ver[1]}",
+                )
+            )
+    if not packages:
+        raise downloader.DownloadError(t("Kurulacak motor paketi tanımlı değil."))
+
+    target = engine_pack.engine_root(rt_key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with staging_dir(prefix=f".{rt_key}-", parent=target.parent) as staging:
+        packages_dir = staging / "site-packages"
+        packages_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--target",
+            str(packages_dir),
+            "--no-user",
+            "--disable-pip-version-check",
+            *packages,
+        ]
+        log.info("Motor çalışma zamanı pip ile kuruluyor (%s): %s", rt_key, " ".join(packages))
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            creationflags=creationflags,
+        )
+        while proc.poll() is None:
+            if should_stop is not None and should_stop():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                raise downloader.Cancelled()
+            time.sleep(0.2)
+        if proc.returncode != 0:
+            err = (proc.stderr.read() if proc.stderr else "").strip()
+            tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
+            raise downloader.DownloadError(
+                t("Motor bağımlılıkları kurulamadı ({rt}): {err}", rt=rt_key, err=tail)
+            )
+
+        state = {
+            "engine": rt_key,
+            "engine_version": version or "1.0.0",
+            "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "source": "pip",
+            "packages": list(packages),
+        }
+        (staging / "installed.json").write_text(
+            json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+        old = None
+        if target.exists():
+            old = target.with_name(f"{target.name}.old-{os.getpid()}")
+            if old.exists():
+                discard_tree(old)
+            os.replace(target, old)
+        try:
+            os.replace(staging, target)
+        except OSError:
+            if old is not None and not target.exists():
+                os.replace(old, target)
+            raise
+        if old is not None:
+            discard_tree(old)
+    if on_progress:
+        on_progress(downloader.DownloadProgress(
+            completed=1, total=1, speed=0.0, remaining=0.0,
+            filename=f"{rt_key} motoru hazır", phase="verifying",
+        ))
+
+
 def install_engine(
     engine: str,
     *,
@@ -285,8 +421,8 @@ def install_engine(
 ) -> EngineState:
     """Motoru indir ve kur: önce çalışma zamanı paketi, sonra ağırlıklar.
 
-    Sıra önemli: ağırlıklar 3 GB, kütüphane ~400 MB. Kütüphane önce inerse
-    kullanıcı daha erken geri bildirim görür ve bozuk bir pakette 3 GB boşa
+    Sıra önemli: ağırlıklar 3-5 GB, kütüphane ~400 MB. Kütüphane önce inerse
+    kullanıcı daha erken geri bildirim görür ve bozuk bir pakette ağırlık boşa
     indirilmemiş olur.
 
     Herhangi bir adım iptal edilir ya da başarısız olursa yarım kalan dosyalar
@@ -302,13 +438,16 @@ def install_engine(
         if not usable:
             raise downloader.DownloadError(reason)
     url, weights_repo = urls_for(engine)
-    if not url or not weights_repo:
+    pip_packages = _pip_packages_for(engine)
+    has_pip = bool(pip_packages)
+    if not (url or has_pip) or not weights_repo:
         raise downloader.DownloadError(
             f"{spec.label} motoru bu sürümde henüz yayınlanmadı."
         )
     entry = _pin_for(engine)
     runtime = entry.get("runtime") or {}
     weights = entry.get("weights") or {}
+    rt_key = _runtime_engine_key(engine)
 
     def announce(phase: str, done: int = 0, total: int = 0):
         if on_progress:
@@ -317,25 +456,35 @@ def install_engine(
                 filename=phase, phase="download",
             ))
 
-    # 1) Runtime package
+    # 1) Runtime package (.vxp archive or isolated pip install)
     if not runtime_installed(engine):
-        announce(f"{spec.label} motor dosyaları indiriliyor")
-        pack_path = engine_pack.engine_root(engine).parent / f".{engine}.vxp.download"
-        downloader.download_file(
-            url,
-            pack_path,
-            expected_size=int(runtime.get("size") or 0),
-            expected_sha256=str(runtime.get("sha256") or ""),
-            revision=str(runtime.get("file") or ""),
-            should_stop=should_stop,
-            on_progress=on_progress,
-        )
-        announce(f"{spec.label} motor dosyaları kuruluyor")
-        engine_pack.install_pack(
-            pack_path,
-            expected_sha256=str(runtime.get("sha256") or "") or None,
-        )
-        discard(pack_path)
+        if url:
+            announce(f"{spec.label} motor dosyaları indiriliyor")
+            pack_path = engine_pack.engine_root(rt_key).parent / f".{rt_key}.vxp.download"
+            downloader.download_file(
+                url,
+                pack_path,
+                expected_size=int(runtime.get("size") or 0),
+                expected_sha256=str(runtime.get("sha256") or ""),
+                revision=str(runtime.get("file") or ""),
+                should_stop=should_stop,
+                on_progress=on_progress,
+            )
+            announce(f"{spec.label} motor dosyaları kuruluyor")
+            engine_pack.install_pack(
+                pack_path,
+                expected_sha256=str(runtime.get("sha256") or "") or None,
+            )
+            discard(pack_path)
+        else:
+            announce(f"{spec.label} motor paketleri kuruluyor (pip)")
+            _install_pip_runtime(
+                rt_key,
+                pip_packages,
+                version=str(runtime.get("version") or "1.0.0"),
+                on_progress=on_progress,
+                should_stop=should_stop,
+            )
 
     # 2) Weights
     if not _weights_ready(engine):
@@ -353,13 +502,22 @@ def install_engine(
 
 
 def remove_engine(engine: str, *, remove_weights: bool = True) -> None:
-    """Motoru kaldır. Ağırlıklar isteğe bağlı (3 GB'ı yeniden indirmemek için)."""
+    """Motoru kaldır. Ortak çalışma zamanı başka bir modelce kullanılıyorsa korunur."""
     spec = engine_registry.spec(engine)
     if spec.bundled:
         raise downloader.DownloadError(
             f"{spec.label} programla birlikte gelir ve kaldırılamaz."
         )
-    engine_pack.remove_engine(engine)
+    rt_key = _runtime_engine_key(engine)
+    shared_still_in_use = any(
+        other.key != engine
+        and not other.bundled
+        and _runtime_engine_key(other.key) == rt_key
+        and (_weights_ready(other.key) or is_linked("tts", other.key))
+        for other in engine_registry.ordered()
+    )
+    if not shared_still_in_use:
+        engine_pack.remove_engine(rt_key)
     if is_linked("tts", engine):
         unlink_local_model("tts", engine)
         return

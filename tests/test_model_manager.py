@@ -281,6 +281,126 @@ class VoxCpmAdapterTests(unittest.TestCase):
         pinned = model_manager.pins()["engines"]["voxcpm2"]["weights"]["files"]
         self.assertEqual(set(pinned), set(voxcpm_engine.WEIGHT_FILES))
 
+    def test_voxcpm2_and_trendyol_are_download_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root):
+                _set_test_language("tr")
+                for key in ("voxcpm2", "trendyol_tts"):
+                    state = model_manager.state_for(key)
+                    self.assertTrue(state.download_available, f"{key} indirilebilir olmalı")
+                    self.assertEqual(state.status_text(), "İndirilmedi")
+                    self.assertNotIn("yayınlanmadı", state.detail)
+                _set_test_language("en")
+
+    def test_voxcpm2_install_and_remove_flow_with_pip_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls: list[str] = []
+
+            def fake_pip(rt_key, packages, *, version, **_kwargs):
+                calls.append(f"pip:{rt_key}:{','.join(packages)}")
+                target = root / "engines" / rt_key
+                (target / "site-packages").mkdir(parents=True, exist_ok=True)
+                (target / "installed.json").write_text(
+                    json.dumps({"engine": rt_key, "engine_version": version}),
+                    encoding="utf-8",
+                )
+
+            def fake_hf(repo, dest, **_kwargs):
+                calls.append(f"hf:{repo}")
+                t = Path(dest)
+                t.mkdir(parents=True, exist_ok=True)
+                for name in model_manager.pins()["engines"]["voxcpm2"]["weights"]["files"]:
+                    (t / name).write_bytes(b"w")
+                return t
+
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch("app.hardware.detect", return_value=hardware.HardwareProfile(cuda=True, gpu_name="RTX 4090", vram_gb=24.0)), \
+                 patch.object(model_manager, "_install_pip_runtime", side_effect=fake_pip), \
+                 patch.object(downloader, "download_hf_model", side_effect=fake_hf):
+                state = model_manager.install_engine("voxcpm2")
+                self.assertTrue(state.installed)
+                self.assertEqual(calls, ["pip:voxcpm2:voxcpm>=2.0", "hf:openbmb/VoxCPM2"])
+
+                # Remove clears both weights and runtime
+                model_manager.remove_engine("voxcpm2")
+                self.assertFalse(model_manager.weights_dir("voxcpm2").exists())
+                self.assertFalse((root / "engines" / "voxcpm2").exists())
+
+    def test_trendyol_shares_runtime_and_preserves_when_voxcpm2_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Install shared runtime + both model weights
+            rt_dir = root / "engines" / "voxcpm2"
+            (rt_dir / "site-packages").mkdir(parents=True)
+            (rt_dir / "installed.json").write_text(json.dumps({"engine_version": "2.0.0"}))
+            for key in ("voxcpm2", "trendyol_tts"):
+                w = root / "models" / key
+                w.mkdir(parents=True)
+                for name in model_manager.pins()["engines"][key]["weights"]["files"]:
+                    (w / name).write_bytes(b"w")
+
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root):
+                self.assertTrue(model_manager.state_for("trendyol_tts").installed)
+                # Removing trendyol_tts must keep shared runtime while voxcpm2 weights exist
+                model_manager.remove_engine("trendyol_tts")
+                self.assertFalse((root / "models" / "trendyol_tts").exists())
+                self.assertTrue(rt_dir.exists())
+                # Removing voxcpm2 afterwards cleans the shared runtime too
+                model_manager.remove_engine("voxcpm2")
+                self.assertFalse((root / "models" / "voxcpm2").exists())
+                self.assertFalse(rt_dir.exists())
+
+    def test_synthesize_tr_en_voice_design_and_cloning(self):
+        import types
+        import numpy as np
+        from app import voxcpm_engine
+
+        calls: list[dict] = []
+
+        class FakeTtsModel:
+            sample_rate = 48_000
+
+        class FakeVoxCPM:
+            tts_model = FakeTtsModel()
+
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                calls.append({"load_path": path, "load_kwargs": kwargs})
+                return cls()
+
+            def generate(self, text, **kwargs):
+                calls.append({"text": text, "gen_kwargs": kwargs})
+                return np.zeros(4800, dtype=np.float32)
+
+        fake_mod = types.SimpleNamespace(VoxCPM=FakeVoxCPM)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            w_dir = root / "models" / "voxcpm2"
+            w_dir.mkdir(parents=True)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch.dict("sys.modules", {"voxcpm": fake_mod}):
+                adapter = voxcpm_engine.VoxCpmAdapter(device="cuda")
+                out_tr = adapter.synthesize("(sakin kadın sesi) Merhaba dünya, nasılsınız?")
+                out_en = adapter.synthesize(
+                    "Hello world, voice cloning test.",
+                    audio_prompt_path="speaker.wav",
+                    cfg_weight=0.5,  # must be ignored in favor of calibrated cfg_value 2.0
+                )
+        self.assertEqual(adapter.sample_rate, 48_000)
+        self.assertEqual(out_tr.dtype, np.float32)
+        self.assertEqual(out_en.shape, (4800,))
+        self.assertEqual(calls[0]["load_kwargs"]["load_denoiser"], False)
+        self.assertEqual(calls[1]["text"], "(sakin kadın sesi) Merhaba dünya, nasılsınız?")
+        self.assertIsNone(calls[1]["gen_kwargs"]["reference_wav_path"])
+        self.assertEqual(calls[2]["gen_kwargs"]["reference_wav_path"], "speaker.wav")
+        self.assertEqual(calls[2]["gen_kwargs"]["cfg_value"], 2.0)
+
 
 class DownloadPatternTests(unittest.TestCase):
     def test_download_hf_model_supports_glob_and_mixed_patterns(self):

@@ -262,8 +262,8 @@ class TTSEngine:
     def _select_engine(self) -> tuple[str, Engine]:
         if self.engine_name == "ema":
             return self._select_ema()
-        if self.engine_name == "voxcpm2":
-            return self._select_voxcpm2()
+        if self.engine_name in ("voxcpm2", "trendyol_tts"):
+            return self._select_voxcpm(self.engine_name)
         return self._select_chatterbox()
 
     # --- EMA (paketle gelir, torch yok) --------------------------------------
@@ -319,27 +319,31 @@ class TTSEngine:
         model = ChatterboxMultilingualTTS.from_local(str(weights), device=device)
         return device, TorchEngine(model, device_label)
 
-    # --- VoxCPM2 (indirilir, yalnız CUDA) -----------------------------------
-    def _select_voxcpm2(self) -> tuple[str, Engine]:
-        from app import hardware
+    # --- VoxCPM2 / Trendyol-TTS (indirilir, yalnız CUDA) --------------------
+    def _select_voxcpm(self, engine_key: str) -> tuple[str, Engine]:
+        import importlib.util
 
+        from app import engine_pack, hardware, voxcpm_engine
+
+        label = self.engine_spec.label
         profile = hardware.detect()
         if not profile.cuda:
             raise RuntimeError(
-                "VoxCPM2 yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır. "
+                f"{label} yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır. "
                 "Bu bilgisayarda CUDA bulunamadı."
             )
-        from app import engine_pack
-
-        if not engine_pack.add_engine_to_path("voxcpm2"):
+        has_pack = engine_pack.add_engine_to_path("voxcpm2")
+        if not has_pack and importlib.util.find_spec("voxcpm") is None:
             raise RuntimeError(
-                "VoxCPM2 motor dosyaları kurulu değil. "
+                f"{label} motor dosyaları kurulu değil. "
                 "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
             )
-        from app import voxcpm_engine
-        self._status("VoxCPM2 modeli CUDA üzerinde yükleniyor…")
+        self._status(f"{label} modeli CUDA üzerinde yükleniyor…")
         adapter = voxcpm_engine.VoxCpmAdapter(
-            status_callback=self._status, device="cuda"
+            status_callback=self._status,
+            device="cuda",
+            engine_key=engine_key,
+            label=label,
         ).load()
         return "cuda", adapter
 

@@ -2129,7 +2129,7 @@ class MainWindow(QMainWindow):
             widgets["action"].setEnabled(
                 usable and state.download_available and not state.installed and not busy
             )
-            widgets["remove"].setEnabled((state.installed or bool(state.linked_path)) and not spec.bundled and not busy)
+            widgets["remove"].setEnabled((state.installed or state.partial or bool(state.linked_path)) and not spec.bundled and not busy)
             if not usable and reason:
                 widgets["note"].setText(t(spec.tagline))
                 if "warn" in widgets:

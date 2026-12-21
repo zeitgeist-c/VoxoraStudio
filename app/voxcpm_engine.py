@@ -56,6 +56,8 @@ class VoxCpmAdapter:
         device: str = "cuda",
         cfg_value: float = 2.0,
         inference_timesteps: int = 10,
+        engine_key: str = "voxcpm2",
+        label: str = "VoxCPM2",
     ):
         self._status_callback = status_callback
         self.device_name = device
@@ -63,6 +65,8 @@ class VoxCpmAdapter:
         self._device = device
         self._cfg_value = float(cfg_value)
         self._timesteps = int(inference_timesteps)
+        self._engine_key = engine_key
+        self._label = label
         self._model = None
 
     def _status(self, message: str) -> None:
@@ -79,17 +83,17 @@ class VoxCpmAdapter:
             from voxcpm import VoxCPM
         except ModuleNotFoundError as exc:
             raise RuntimeError(
-                "VoxCPM2 motor dosyaları kurulu değil. "
+                f"{self._label} motor dosyaları kurulu değil. "
                 "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
             ) from exc
 
-        root = model_manager.weights_dir("voxcpm2")
+        root = model_manager.weights_dir(self._engine_key)
         if not root.is_dir():
             raise RuntimeError(
-                "VoxCPM2 model ağırlıkları bulunamadı. "
+                f"{self._label} model ağırlıkları bulunamadı. "
                 "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
             )
-        self._status("VoxCPM2 modeli CUDA üzerinde yükleniyor…")
+        self._status(f"{self._label} modeli CUDA üzerinde yükleniyor…")
         self._model = VoxCPM.from_pretrained(
             str(root),
             load_denoiser=False,          # Must not pull in the ModelScope dependency
@@ -97,7 +101,7 @@ class VoxCpmAdapter:
             device=self._device,
         )
         self.sample_rate = self.model_sample_rate
-        self._status("VoxCPM2 hazır.")
+        self._status(f"{self._label} hazır.")
         return self
 
     def synthesize(

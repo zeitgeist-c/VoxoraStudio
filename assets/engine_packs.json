@@ -24,12 +24,42 @@
     },
     "voxcpm2": {
       "runtime": {
+        "version": "2.0.0",
+        "pip_packages": [
+          "voxcpm>=2.0"
+        ],
+        "import_check": "voxcpm",
         "file": "",
         "size": 0,
         "sha256": ""
       },
       "weights": {
         "repo_id": "openbmb/VoxCPM2",
+        "files": [
+          "config.json",
+          "model.safetensors",
+          "audiovae.pth",
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "special_tokens_map.json",
+          "tokenization_voxcpm2.py"
+        ]
+      }
+    },
+    "trendyol_tts": {
+      "runtime": {
+        "version": "2.0.0",
+        "shared_engine": "voxcpm2",
+        "pip_packages": [
+          "voxcpm>=2.0"
+        ],
+        "import_check": "voxcpm",
+        "file": "",
+        "size": 0,
+        "sha256": ""
+      },
+      "weights": {
+        "repo_id": "Trendyol/Trendyol-TTS",
         "files": [
           "config.json",
           "model.safetensors",

@@ -68,7 +68,7 @@ class EngineRegistryTests(unittest.TestCase):
     def test_engines_in_order(self):
         self.assertEqual(
             engines.keys(),
-            ("ema", "chatterbox", "voxcpm2"),
+            ("ema", "chatterbox", "voxcpm2", "trendyol_tts"),
         )
         self.assertEqual(engines.ordered()[0].key, "ema")
 
@@ -87,6 +87,15 @@ class EngineRegistryTests(unittest.TestCase):
         self.assertTrue(spec.requires_cuda)
         self.assertFalse(spec.cpu_ok)
         self.assertTrue(spec.voice_design)
+
+    def test_trendyol_tts_requires_cuda_and_supports_voice_design(self):
+        spec = engines.spec("trendyol_tts")
+        self.assertTrue(spec.requires_cuda)
+        self.assertFalse(spec.cpu_ok)
+        self.assertTrue(spec.voice_design)
+        self.assertTrue(spec.cloning)
+        self.assertEqual(spec.sample_rate, 48_000)
+        self.assertIn("tr", spec.languages)
 
     def test_unknown_key_falls_back_to_default(self):
         self.assertEqual(engines.spec("yok-boyle-bir-sey").key, engines.DEFAULT_ENGINE)

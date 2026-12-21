@@ -170,6 +170,62 @@ class ModelScannerTests(unittest.TestCase):
         self.assertIn(("qwen3_asr", qw_dir.resolve()), hits)
         self.assertIn(("cohere_transcribe", coh_dir.resolve()), hits)
 
+    def test_distinguishes_voxcpm2_and_trendyol_tts(self):
+        vox = self.root / "models_a" / "VoxCPM2"
+        vox.mkdir(parents=True)
+        for f in ("config.json", "model.safetensors", "audiovae.pth"):
+            (vox / f).write_bytes(b"v")
+
+        ty = self.root / "models_b" / "Trendyol-TTS"
+        ty.mkdir(parents=True)
+        for f in ("config.json", "model.safetensors", "audiovae.pth"):
+            (ty / f).write_bytes(b"t")
+
+        ty_renamed = self.root / "models_c" / "renamed_tr_voice"
+        ty_renamed.mkdir(parents=True)
+        for f in ("config.json", "model.safetensors", "audiovae.pth", "merge_manifest.json"):
+            (ty_renamed / f).write_bytes(b"t")
+
+        found = model_scanner.scan_for_models([self.root])
+        hits = {(m.category, m.engine_key, m.path) for m in found}
+        self.assertIn(("tts", "voxcpm2", vox.resolve()), hits)
+        self.assertIn(("tts", "trendyol_tts", ty.resolve()), hits)
+        self.assertIn(("tts", "trendyol_tts", ty_renamed.resolve()), hits)
+        self.assertFalse(any(m.engine_key == "voxcpm2" and m.path == ty.resolve() for m in found))
+        self.assertFalse(any(m.engine_key == "trendyol_tts" and m.path == vox.resolve() for m in found))
+
+    def test_config_json_only_folders_do_not_trigger_match(self):
+        for i in range(20):
+            junk = self.root / f"app_{i}"
+            junk.mkdir()
+            (junk / "config.json").write_text('{"foo": "bar"}', encoding="utf-8")
+        # Ensure real model inside another branch is still found
+        cb = _make_chatterbox(self.root / "branch_cb" / "cb")
+        found = model_scanner.scan_for_models([self.root])
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].engine_key, "chatterbox")
+        self.assertEqual(found[0].path, cb.resolve())
+
+    def test_parallel_scan_finds_models_across_many_branches(self):
+        cb = _make_chatterbox(self.root / "b1" / "cb")
+        wt = _make_whisper_turbo(self.root / "b2" / "whisper-turbo")
+        balbal = self.root / "b3" / "balbal-v2"
+        (balbal / "onnx").mkdir(parents=True)
+        (balbal / "onnx" / "model.onnx").write_bytes(b"x")
+        (balbal / "lm").mkdir()
+        (balbal / "lm" / "model.binary").write_bytes(b"x")
+        deep = self.root / "AppData" / "Local" / "SomeAIApp" / "d1" / "d2" / "d3" / "tr_model"
+        deep.mkdir(parents=True)
+        for f in ("config.json", "model.safetensors", "audiovae.pth", "merge_manifest.json"):
+            (deep / f).write_bytes(b"t")
+
+        found = model_scanner.scan_for_models([self.root], max_depth=16)
+        hits = {(m.engine_key, m.path) for m in found}
+        self.assertIn(("chatterbox", cb.resolve()), hits)
+        self.assertIn(("whisper_turbo", wt.resolve()), hits)
+        self.assertIn(("balbal_v2", balbal.resolve()), hits)
+        self.assertIn(("trendyol_tts", deep.resolve()), hits)
+
 
 if __name__ == "__main__":
     unittest.main()

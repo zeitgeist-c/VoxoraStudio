@@ -164,6 +164,28 @@ ENGINES: dict[str, EngineSpec] = {
         quality_badge="Doğallık 63.7",
         speed_badge="GPU hızlı",
     ),
+    "trendyol_tts": EngineSpec(
+        key="trendyol_tts",
+        label="Trendyol-TTS (Türkçe)",
+        tagline="Türkçe uzman • VoxCPM2 tabanlı • 48 kHz stüdyo kalitesi",
+        languages=("tr", "en"),
+        cloning=True,
+        voice_design=True,
+        sample_rate=48_000,
+        speed_native=False,
+        delivery=EVEN_DOWNLOAD,
+        model_size_mb=4730,
+        runtime_size_mb=420,
+        requires_cuda=True,
+        cpu_ok=False,
+        license="MIT",
+        order=3,
+        notice="Yalnız NVIDIA ekran kartı olan bilgisayarlarda çalışır; VoxCPM2 motor paketini paylaşır.",
+        lang_badge="Türkçe (TR+EN)",
+        hardware_badge="CUDA",
+        quality_badge="%1.16 WER",
+        speed_badge="GPU hızlı",
+    ),
 }
 
 #: default engine: ships with the package, runs on every computer.

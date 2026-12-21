@@ -48,6 +48,26 @@ _SKIP_DIR_NAMES = frozenset({
     "recovery",
     "msocache",
     "perflogs",
+    "servicing",
+    "driverstore",
+    "assembly",
+    "syswow64",
+    "system32",
+    "installer",
+    "fontcache",
+    "thumbnails",
+    "squirreltemp",
+    "steam",
+    "epicgameslauncher",
+    "discord",
+    "spotify",
+    "jetbrains",
+    "npm-cache",
+    "nuget",
+    "cargo",
+    "rustup",
+    "gradle",
+    "docker",
     ".git",
     ".hg",
     ".svn",
@@ -68,16 +88,21 @@ _SKIP_DIR_NAMES = frozenset({
 # Lowercased backslash/slash-normalized subpath fragments to skip on Windows.
 _SKIP_SUBPATHS = (
     "program files/windowsapps",
+    "program files/windows defender",
     "programdata/microsoft",
     "appdata/local/temp",
     "appdata/local/microsoft",
+    "appdata/local/microsoft/edge",
     "appdata/local/packages",
     "appdata/local/google/chrome",
     "appdata/local/mozilla",
+    "appdata/local/discord",
+    "appdata/local/spotify",
     "appdata/local/crashdumps",
     "appdata/local/nvidia",
     "appdata/local/amd",
     "appdata/local/intel",
+    "appdata/roaming/npm",
 )
 
 # Common AI/model folders probed first during Phase 1 for instant results.
@@ -97,7 +122,6 @@ _DRIVE_PRIORITY_NAMES = (
 
 _ANCHOR_FILES = frozenset({
     "model.bin",
-    "config.json",
     "ve.pt",
     "s3gen_v3.pt",
     "s3gen_v3.safetensors",
@@ -116,7 +140,12 @@ _ANCHOR_FILES = frozenset({
     "conds.pt",
 })
 
-_TTS_KEYS = ("chatterbox", "voxcpm2")
+_ANCHOR_SUBDIRS = frozenset({
+    "onnx",
+    "mem-efficient",
+})
+
+_TTS_KEYS = ("chatterbox", "voxcpm2", "trendyol_tts")
 
 
 @dataclass(frozen=True)
@@ -206,9 +235,15 @@ def _has_anchor_file(file_names: set[str]) -> bool:
     if file_names & _ANCHOR_FILES:
         return True
     for name in file_names:
-        if name.endswith((".nemo", ".safetensors")):
+        if name.endswith((".nemo", ".safetensors", ".onnx")):
             return True
     return False
+
+
+def _has_anchor(file_names: set[str], subdir_names: set[str]) -> bool:
+    if _has_anchor_file(file_names):
+        return True
+    return bool(subdir_names and (subdir_names & _ANCHOR_SUBDIRS))
 
 
 def _is_whisper_turbo_signature(root: Path, cfg: dict, hint: str, cfg_hint: str) -> bool:
@@ -249,12 +284,24 @@ def _is_whisper_turbo_signature(root: Path, cfg: dict, hint: str, cfg_hint: str)
     return False
 
 
-def matches_model_dir(category: str, engine_key: str, path: Path) -> bool:
-    """Return True if ``path`` contains the expected files or architectural fingerprint for the model."""
-    root = Path(path)
-    if not root.is_dir():
-        return False
+def _is_trendyol_tts_dir(root: Path, hint: str) -> bool:
+    return (
+        "trendyol" in hint
+        or (root / "merge_manifest.json").is_file()
+        or (root / "lora_adapter").is_dir()
+    )
 
+
+def _matches_model_dir_fast(
+    category: str,
+    engine_key: str,
+    root: Path,
+    *,
+    hint: str,
+    cfg: dict,
+    cfg_hint: str,
+) -> bool:
+    """Internal matcher using pre-read ``config.json`` and path hint to avoid repeated I/O."""
     cat = (category or "").strip().lower()
     if cat == "tts":
         if engine_key == "chatterbox":
@@ -269,20 +316,21 @@ def matches_model_dir(category: str, engine_key: str, path: Path) -> bool:
             )
             has_conds = (root / "conds.pt").is_file()
             return has_ve and has_t3 and has_s3 and has_conds
-        if engine_key == "voxcpm2":
-            return (
+        if engine_key in ("voxcpm2", "trendyol_tts"):
+            has_core = (
                 (root / "config.json").is_file()
                 and (root / "model.safetensors").is_file()
                 and (root / "audiovae.pth").is_file()
             )
+            if not has_core:
+                return False
+            is_trendyol = _is_trendyol_tts_dir(root, hint)
+            return is_trendyol if engine_key == "trendyol_tts" else (not is_trendyol)
         return False
 
     if cat != "stt":
         return False
 
-    hint = _path_hint(root)
-    cfg = _read_json_dict(root / "config.json")
-    cfg_hint = _config_text(cfg)
     combined = f"{hint} {cfg_hint}"
 
     if engine_key == "whisper_turbo":
@@ -354,6 +402,24 @@ def matches_model_dir(category: str, engine_key: str, path: Path) -> bool:
         return any(tok in combined for tok in ("cohere-transcribe", "cohere_transcribe", "cohere_asr"))
 
     return False
+
+
+def matches_model_dir(category: str, engine_key: str, path: Path) -> bool:
+    """Return True if ``path`` contains the expected files or architectural fingerprint for the model."""
+    root = Path(path)
+    if not root.is_dir():
+        return False
+    hint = _path_hint(root)
+    cat = (category or "").strip().lower()
+    if cat == "tts":
+        cfg: dict = {}
+        cfg_hint = ""
+    else:
+        cfg = _read_json_dict(root / "config.json")
+        cfg_hint = _config_text(cfg)
+    return _matches_model_dir_fast(
+        category, engine_key, root, hint=hint, cfg=cfg, cfg_hint=cfg_hint
+    )
 
 
 def _candidate_specs() -> list[tuple[str, str, str]]:
@@ -436,18 +502,27 @@ def default_search_roots() -> list[Path]:
     return [d for d, kind in list_pc_drives() if kind == "fixed"]
 
 
-def _should_skip_dir(path: Path, base_root: Path) -> bool:
-    name = path.name.lower()
-    if name in _SKIP_DIR_NAMES:
+def _should_skip_dir_name(name_lower: str) -> bool:
+    if name_lower in _SKIP_DIR_NAMES:
         return True
-    if name.startswith(".") and name not in (".cache", ".huggingface", ".ollama", ".lmstudio"):
+    if name_lower.startswith(".") and name_lower not in (".cache", ".huggingface", ".ollama", ".lmstudio"):
+        return True
+    return False
+
+
+def _should_skip_relpath(rel_norm_lower: str) -> bool:
+    return any(sub in rel_norm_lower for sub in _SKIP_SUBPATHS)
+
+
+def _should_skip_dir(path: Path, base_root: Path) -> bool:
+    if _should_skip_dir_name(path.name.lower()):
         return True
     try:
         rel = path.relative_to(base_root)
     except ValueError:
         rel = path
     norm = str(rel).replace("\\", "/").lower()
-    return any(sub in norm for sub in _SKIP_SUBPATHS)
+    return _should_skip_relpath(norm)
 
 
 def _call_progress(on_progress, count: int, path_text: str, accepts_two_args: bool) -> None:
@@ -475,6 +550,17 @@ def _progress_accepts_two_args(on_progress) -> bool:
         return True
 
 
+def _prune_nested_roots(roots: list[Path]) -> list[Path]:
+    """Keep only top-most roots so Phase 1 does not double-schedule a child of another root."""
+    ordered = sorted(roots, key=lambda p: len(p.parts))
+    kept: list[Path] = []
+    for cand in ordered:
+        if any(parent in cand.parents for parent in kept):
+            continue
+        kept.append(cand)
+    return kept
+
+
 def scan_for_models(
     roots: list[Path] | None = None,
     *,
@@ -485,9 +571,10 @@ def scan_for_models(
 ) -> list[DiscoveredModel]:
     """Two-phase parallel scan for known Voxora Studio TTS/STT models across drives.
 
-    - Phase 1 probes high-probability AI/cache folders first for instant results.
-    - Phase 2 sweeps all requested ``roots`` (or every fixed drive when ``roots`` is None)
-      in parallel without re-visiting directories scanned in Phase 1.
+    - Phase 1 probes high-probability AI/cache folders in parallel for instant results.
+    - Phase 2 sweeps disjoint top-level subtrees across all requested ``roots``
+      (or every fixed drive when ``roots`` is None) in parallel without re-visiting
+      directories already covered in Phase 1.
     """
     from app import model_manager
 
@@ -497,7 +584,8 @@ def scan_for_models(
     current_links = model_manager.custom_model_paths()
 
     lock = threading.Lock()
-    visited_remaining: dict[Path, int] = {}
+    visited_remaining: dict[str, int] = {}
+    phase1_snapshot: dict[str, int] = {}
     seen_hits: set[tuple[str, str, Path]] = set()
     found: list[DiscoveredModel] = []
     scanned_count = 0
@@ -511,10 +599,40 @@ def scan_for_models(
             except Exception:
                 pass
 
-    def _record_dir_match(current: Path, resolved: Path) -> bool:
+    def _flush_progress(local_count: int, current_str: str, *, force: bool = False) -> int:
+        nonlocal scanned_count, last_progress_ts
+        if local_count <= 0 and not force:
+            return 0
+        now = time.monotonic()
+        with lock:
+            scanned_count += local_count
+            count_now = scanned_count
+            emit_prog = force or (now - last_progress_ts) >= 0.12 or count_now == 1
+            if emit_prog:
+                last_progress_ts = now
+        if emit_prog:
+            _call_progress(on_progress, count_now, current_str, two_arg_progress)
+        return 0
+
+    def _record_dir_match(current_str: str, file_names: set[str]) -> bool:
+        current = Path(current_str)
+        try:
+            resolved = current.resolve()
+        except OSError:
+            return False
+        hint = _path_hint(resolved)
+        # Read config.json at most once per candidate directory (only if present).
+        cfg: dict = {}
+        cfg_hint = ""
+        if "config.json" in file_names:
+            cfg = _read_json_dict(current / "config.json")
+            cfg_hint = _config_text(cfg)
+
         matched_here = False
         for cat, key, label in specs:
-            if not matches_model_dir(cat, key, current):
+            if not _matches_model_dir_fast(
+                cat, key, current, hint=hint, cfg=cfg, cfg_hint=cfg_hint
+            ):
                 continue
             hit_key = (cat, key, resolved)
             with lock:
@@ -543,50 +661,60 @@ def scan_for_models(
             matched_here = True
         return matched_here
 
-    def _sweep_root(root_path: Path, depth_limit: int) -> None:
-        nonlocal scanned_count, last_progress_ts
-        try:
-            base = Path(root_path).resolve()
-        except OSError:
-            return
-        if not base.is_dir():
-            return
+    def _sweep_root(
+        root_str: str,
+        base_prefix: str,
+        depth_start: int,
+        depth_limit: int,
+        *,
+        use_shared_visited: bool,
+        skip_snapshot: dict[str, int] | None = None,
+        scan_subdirs: bool = True,
+    ) -> None:
+        stack: list[tuple[str, int]] = [(root_str, depth_start)]
+        base_len = len(base_prefix)
+        local_count = 0
+        last_flush_ts = time.monotonic()
 
-        stack: list[tuple[Path, int]] = [(base, 0)]
         while stack:
             if should_stop is not None and should_stop():
-                return
-            current, depth = stack.pop()
-            try:
-                resolved = current.resolve()
-            except OSError:
-                continue
+                break
+            current_str, depth = stack.pop()
             remaining = depth_limit - depth
-            with lock:
-                prev_rem = visited_remaining.get(resolved, -1)
-                if prev_rem >= remaining:
+            norm_key = os.path.normcase(current_str)
+
+            if skip_snapshot is not None:
+                snap_rem = skip_snapshot.get(norm_key, -1)
+                if snap_rem >= remaining:
                     continue
-                visited_remaining[resolved] = remaining
-                scanned_count += 1
-                count_now = scanned_count
-                now = time.monotonic()
-                emit_prog = (now - last_progress_ts) >= 0.12 or count_now == 1
-                if emit_prog:
-                    last_progress_ts = now
+            if use_shared_visited:
+                with lock:
+                    prev_rem = visited_remaining.get(norm_key, -1)
+                    if prev_rem >= remaining:
+                        continue
+                    visited_remaining[norm_key] = remaining
 
-            if emit_prog:
-                _call_progress(on_progress, count_now, str(current), two_arg_progress)
+            local_count += 1
+            if local_count >= 64 or (time.monotonic() - last_flush_ts) >= 0.12:
+                local_count = _flush_progress(local_count, current_str)
+                last_flush_ts = time.monotonic()
 
-            subdirs: list[Path] = []
+            subdirs: list[str] = []
+            subdir_names: set[str] = set()
             file_names: set[str] = set()
             try:
-                with os.scandir(current) as entries:
+                with os.scandir(current_str) as entries:
                     for entry in entries:
                         try:
                             if entry.is_dir(follow_symlinks=False):
-                                sub = Path(entry.path)
-                                if depth < depth_limit and not _should_skip_dir(sub, base):
-                                    subdirs.append(sub)
+                                name_lower = entry.name.lower()
+                                if name_lower in _ANCHOR_SUBDIRS:
+                                    subdir_names.add(name_lower)
+                                if scan_subdirs and depth < depth_limit and not _should_skip_dir_name(name_lower):
+                                    epath = entry.path
+                                    rel_norm = epath[base_len:].lstrip("\\/").replace("\\", "/").lower()
+                                    if not _should_skip_relpath(rel_norm):
+                                        subdirs.append(epath)
                             elif entry.is_file(follow_symlinks=False):
                                 file_names.add(entry.name.lower())
                         except OSError:
@@ -595,40 +723,118 @@ def scan_for_models(
                 continue
 
             matched_here = False
-            if _has_anchor_file(file_names):
-                matched_here = _record_dir_match(current, resolved)
+            if _has_anchor(file_names, subdir_names):
+                matched_here = _record_dir_match(current_str, file_names)
 
-            # Skip descending inside a matched model dir (unless a nested HF cache subdir exists)
+            # Skip descending inside a matched model dir
             if not matched_here and subdirs:
-                for sub in subdirs:
-                    stack.append((sub, depth + 1))
+                next_depth = depth + 1
+                for sub_str in subdirs:
+                    stack.append((sub_str, next_depth))
 
-    # Phase 1: fast priority roots whenever scanning full PC or drive roots (e.g. C:\, D:\)
+        if local_count > 0:
+            _flush_progress(local_count, root_str)
+
+    # Phase 1: parallel priority roots whenever scanning full PC or drive roots (e.g. C:\, D:\)
     scanning_drives = (not explicit_roots) or any(len(Path(r).parts) <= 1 for r in search_roots)
     if scanning_drives:
-        for proot in priority_search_roots(search_roots):
-            if should_stop is not None and should_stop():
-                return found
-            # Keep Phase 1 snappy with depth 6; Phase 2 finishes deeper subtrees.
-            _sweep_root(proot, min(6, max_depth))
+        proots = _prune_nested_roots(priority_search_roots(search_roots))
+        if proots:
+            p_depth = min(6, max_depth)
+            p_items: list[tuple[str, str]] = []
+            for pr in proots:
+                try:
+                    pr_str = str(pr.resolve())
+                except OSError:
+                    continue
+                if os.path.isdir(pr_str):
+                    p_items.append((pr_str, pr_str))
+            if len(p_items) == 1:
+                _sweep_root(
+                    p_items[0][0], p_items[0][1], 0, p_depth, use_shared_visited=True
+                )
+            elif p_items:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(p_items))) as pool:
+                    futs = [
+                        pool.submit(_sweep_root, p, b, 0, p_depth, use_shared_visited=True)
+                        for p, b in p_items
+                    ]
+                    for fut in concurrent.futures.as_completed(futs):
+                        try:
+                            fut.result()
+                        except Exception:
+                            log.exception("Öncelikli disk tarama hatası")
+            with lock:
+                phase1_snapshot = dict(visited_remaining)
 
-    # Phase 2: parallel sweep over all roots up to full max_depth
-    valid_roots: list[Path] = []
+    # Phase 2: expand top-level non-skipped subtrees so even a single drive runs in parallel
+    work_items: list[tuple[str, str, int, bool]] = []
+    seen_bases: set[str] = set()
     for r in search_roots:
         try:
-            rp = Path(r)
-            if rp.is_dir():
-                valid_roots.append(rp)
+            base_str = str(Path(r).resolve())
+        except OSError:
+            continue
+        if not os.path.isdir(base_str):
+            continue
+        norm_base = os.path.normcase(base_str)
+        if norm_base in seen_bases:
+            continue
+        seen_bases.add(norm_base)
+        # Always check the root directory itself without descending
+        work_items.append((base_str, base_str, 0, False))
+        if max_depth <= 0:
+            continue
+        base_len = len(base_str)
+        try:
+            with os.scandir(base_str) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        name_lower = entry.name.lower()
+                        if _should_skip_dir_name(name_lower):
+                            continue
+                        epath = entry.path
+                        rel_norm = epath[base_len:].lstrip("\\/").replace("\\", "/").lower()
+                        if _should_skip_relpath(rel_norm):
+                            continue
+                        work_items.append((epath, base_str, 1, True))
+                    except OSError:
+                        continue
         except OSError:
             continue
 
-    if len(valid_roots) <= 1:
-        for r in valid_roots:
-            _sweep_root(r, max_depth)
+    snap = phase1_snapshot if phase1_snapshot else None
+    if len(work_items) <= 2:
+        for item_root, item_base, depth_start, scan_subs in work_items:
+            if should_stop is not None and should_stop():
+                break
+            _sweep_root(
+                item_root,
+                item_base,
+                depth_start,
+                max_depth,
+                use_shared_visited=False,
+                skip_snapshot=snap,
+                scan_subdirs=scan_subs,
+            )
     else:
-        workers = min(6, len(valid_roots))
+        workers = min(8, max(4, os.cpu_count() or 4))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(_sweep_root, r, max_depth) for r in valid_roots]
+            futs = [
+                pool.submit(
+                    _sweep_root,
+                    item_root,
+                    item_base,
+                    depth_start,
+                    max_depth,
+                    use_shared_visited=False,
+                    skip_snapshot=snap,
+                    scan_subdirs=scan_subs,
+                )
+                for item_root, item_base, depth_start, scan_subs in work_items
+            ]
             for fut in concurrent.futures.as_completed(futs):
                 try:
                     fut.result()

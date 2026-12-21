@@ -4,7 +4,7 @@
 
 **Type text, pick a voice, hear it. Nothing leaves your machine.**
 
-VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-to-speech, speech-to-text, and offline FFmpeg media tools in one window. The installer ships with **EMA Lightning** — Turkish, single voice, 48 kHz, fast even on CPU. **Chatterbox Multilingual V3** (23 languages plus voice cloning) and **VoxCPM2** (30 languages plus voice design), together with seven speech-to-text models, are downloaded from inside the app, only if you want them. You can also scan your disk to reuse already-downloaded models without downloading them again.
+VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-to-speech, speech-to-text, and offline FFmpeg media tools in one window. The installer ships with **EMA Lightning** — Turkish, single voice, 48 kHz, fast even on CPU. **Chatterbox Multilingual V3** (23 languages plus voice cloning), **VoxCPM2** (30 languages plus voice design), and **Trendyol-TTS** (Turkish specialist built on VoxCPM2, sharing its runtime), together with seven speech-to-text models, are downloaded from inside the app, only if you want them. You can also scan your disk to reuse already-downloaded models without downloading them again.
 
 ![VoxoraStudio · Production](./docs/screenshots/01-production.png)
 
@@ -33,14 +33,14 @@ VoxoraStudio is a PyQt6 voice studio that runs entirely on your computer: text-t
 
 | Capability | Detail |
 |---|---|
-| **Three speech engines, you choose** | EMA ships with the app; Chatterbox V3 and VoxCPM2 download from the Models tab. Nothing downloads behind your back |
+| **Four speech engines, you choose** | EMA ships with the app; Chatterbox V3, VoxCPM2 and Trendyol-TTS (shares the VoxCPM2 pip runtime) download from the Models tab. Nothing downloads behind your back |
 | **Speech-to-text (STT)** | Seven local models behind a `TTS ⇄ STT` switch inside Production; choose a file or record from the microphone |
 | **Offline media tools** | Eight bundled FFmpeg tools in Tools Studio: Opus compression, Video → Audio, Format Converter, Trim & Split, Merge Audio, Enhance Audio, Speed & Tempo, and Dubbing & Subtitles |
 | **Local model reuse** | `Find Models` scans Hugging Face cache and user folders to link existing TTS/STT weights without re-downloading |
 | **Subtitle export** | TXT, SRT, VTT and JSON from one transcript; timestamps are generated per model capability and the option locks itself when a model cannot produce them |
-| **Voice cloning** | 5–20 second reference sample; Chatterbox V3 and VoxCPM2 |
-| **Voice design** | invent a voice from a written description, no reference audio (VoxCPM2) |
-| **Hardware gate** | CUDA-only engines (VoxCPM2, Qwen3-ASR) stay disabled on other machines and the card states why |
+| **Voice cloning** | 5–20 second reference sample; Chatterbox V3, VoxCPM2 and Trendyol-TTS |
+| **Voice design** | invent a voice from a written description, no reference audio (VoxCPM2, Trendyol-TTS) |
+| **Hardware gate** | CUDA-only engines (VoxCPM2, Trendyol-TTS, Qwen3-ASR) stay disabled on other machines and the card states why |
 | **Fine control** | language, speed, expression, clarity, creativity, repetition reduction, plus presets |
 | **Long-text chunking** | split, process per chunk, with a duration estimate before you start |
 | **WAV + MP3 + OPUS** | format-aware quality selection through ffmpeg |
@@ -164,7 +164,7 @@ A grouped **Tools Studio** running entirely offline through the bundled `ffmpeg.
 
 ![Models](./docs/screenshots/04-models.png)
 
-A two-column grid of compact cards: a `TTS Models (3) / STT Models (7)` category switch and an `All / Turkish / English` language filter sit above it. Every card carries badges — language, quality, hardware and speed — and a state pill.
+A two-column grid of compact cards: a `TTS Models (4) / STT Models (7)` category switch and an `All / Turkish / English` language filter sit above it. Every card carries badges — language, quality, hardware and speed — and a state pill.
 
 **Speech engines**
 
@@ -172,7 +172,8 @@ A two-column grid of compact cards: a `TTS Models (3) / STT Models (7)` category
 |---|---|---|---|
 | **EMA Lightning** | 44 MB | 1 (Turkish) | installed with the app |
 | **Chatterbox Multilingual V3** | 3.5 GB | 23, plus voice cloning | not downloaded |
-| **VoxCPM2** | 5.2 GB | 30, plus voice design | package not published yet |
+| **VoxCPM2** | 5.2 GB | 30, plus voice design | not downloaded (CUDA required; `voxcpm>=2.0` pip runtime) |
+| **Trendyol-TTS** | 5.2 GB | 2 (Turkish + English), voice cloning & design | not downloaded (CUDA required; shares VoxCPM2 runtime) |
 
 **Speech-to-text models**
 
@@ -186,7 +187,7 @@ A two-column grid of compact cards: a `TTS Models (3) / STT Models (7)` category
 | **Qwen3-ASR 1.7B** | 3.4 GB | 30 | yes (aligner) | CUDA only |
 | **Cohere Transcribe 03-2026** | 2.4 GB | 14 (no Turkish) | yes (10 ms) | GPU / ONNX, gated on Hugging Face |
 
-Each card shows a state badge — `Installed (ships with the program)`, `Not downloaded`, `Not published yet` — with `Download` and `Remove`, and `Select` on speech-to-text cards. `CUDA required` replaces the state on STT models that need an NVIDIA card.
+Each card shows a state badge — `Installed (ships with the program)`, `Not downloaded` — with `Download` and `Remove`, and `Select` on speech-to-text cards. `CUDA required` replaces the state on STT models that need an NVIDIA card.
 
 CUDA-only engines are gated on hardware: *"Runs only on computers with an NVIDIA graphics card. No NVIDIA graphics card / CUDA found on this computer."* The card says so plainly instead of offering a download that could not run. Cohere Transcribe needs a Hugging Face account approval; set `HF_TOKEN` in the environment and the app sends it to `huggingface.co` only — the token is never written to disk.
 
@@ -240,7 +241,8 @@ Extract `VoxoraStudio-<version>-portable.zip` to any writable folder and run `Vo
 |---|---|---|---|---|
 | **EMA Lightning** | Turkish | no (single fixed voice) | no | CPU, ships with the app |
 | **Chatterbox Multilingual V3** | 23 | yes | no | CPU works; slower on long text |
-| **VoxCPM2** | 30 | yes | yes | NVIDIA/CUDA required |
+| **VoxCPM2** | 30 | yes | yes | NVIDIA/CUDA required (`voxcpm>=2.0` pip runtime) |
+| **Trendyol-TTS** | Turkish + English | yes | yes | NVIDIA/CUDA required (shares VoxCPM2 runtime) |
 
 None of them is downloaded without you pressing `Download`. Every card states size and requirement before the download starts.
 
@@ -302,7 +304,7 @@ Smoke test and packaging:
 ## Limits worth knowing
 
 - EMA Lightning is Turkish only, with one voice. That is the point — it is the fast, always-available path.
-- VoxCPM2 cannot be used on an AMD or Intel GPU; the card disables the download instead of pretending otherwise. Qwen3-ASR needs CUDA as well.
+- VoxCPM2 and Trendyol-TTS cannot be used on an AMD or Intel GPU; the cards disable the download instead of pretending otherwise. Qwen3-ASR needs CUDA as well. Also note that `voxcpm>=2.0` pip runtime installation currently targets Python 3.10–3.12 source installs (frozen builds block runtime pip installs).
 - balbal-v2 and balbal-v2-manas do not emit timestamps, so SRT and VTT export stays disabled for them.
 - Parakeet v3 and Cohere Transcribe do not cover Turkish; each card states its language badge.
 - Chatterbox on CPU is slower on long text; chunk progress and a duration estimate are shown before you start.
