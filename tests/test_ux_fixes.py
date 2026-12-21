@@ -177,6 +177,279 @@ class UxFixesTests(unittest.TestCase):
         self.assertEqual(tr.translate("QDialogButtonBox", "Yes"), "Yes")
         self.assertEqual(tr.translate("QDialogButtonBox", "No"), "No")
 
+    def test_auto_play_defaults_off_and_persists(self):
+        win, saved = self._window({"ui_language": "tr"})
+        self.assertFalse(win._auto_play_after_synth)
+        self.assertFalse(win._auto_play_cb.isChecked())
+        win._auto_play_cb.setChecked(True)
+        self.assertTrue(win._auto_play_after_synth)
+        self.assertTrue(saved)
+        self.assertTrue(saved[-1]["auto_play_after_synth"])
+        i18n.set_language("en")
+
+    def test_auto_play_loads_saved_true_setting(self):
+        win, _ = self._window({"ui_language": "tr", "auto_play_after_synth": True})
+        self.assertTrue(win._auto_play_after_synth)
+        self.assertTrue(win._auto_play_cb.isChecked())
+        i18n.set_language("en")
+
+    def test_synth_done_does_not_autoplay_when_disabled_or_in_queue(self):
+        import tempfile
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            win, _ = self._window({"ui_language": "tr", "output_dir": tmp, "output_format": "wav"})
+            wav = np.zeros(2400, dtype=np.float32)
+            with patch.object(main_window.audio_player, "play_tensor") as play_mock:
+                # Default OFF -> no autoplay
+                win._on_synth_done(wav, 24000)
+                play_mock.assert_not_called()
+
+                # Enabled, but queue running -> still no autoplay
+                win._auto_play_after_synth = True
+                win._queue_running = True
+                win._queue = ["birinci"]
+                win._on_synth_done(wav, 24000)
+                play_mock.assert_not_called()
+
+                # Enabled and single production -> plays
+                win._queue_running = False
+                win._queue = []
+                win._on_synth_done(wav, 24000)
+                play_mock.assert_called_once()
+        i18n.set_language("en")
+
+    def test_queue_multi_item_reuses_dialog_and_retires_workers_safely(self):
+        import tempfile
+        import numpy as np
+        from PyQt6.QtTest import QTest
+
+        class FakeEngine:
+            def synthesize(self, text, **kwargs):
+                return np.full(1200, 0.05, dtype=np.float32), 24000
+
+        with tempfile.TemporaryDirectory() as tmp:
+            win, _ = self._window({
+                "ui_language": "tr",
+                "output_dir": tmp,
+                "output_format": "wav",
+                "auto_play_after_synth": True,
+                "initial_model_scan_done": True,
+            })
+            win.engine = FakeEngine()
+            win._engine_name = "ema"
+            win._queue = [f"Sayfa metni {i}" for i in range(1, 6)]
+            win.show()
+            with patch.object(main_window.audio_player, "play_tensor") as play_mock:
+                win.on_queue_run()
+                first_dialog = win._synth_dialog
+                self.assertIsNotNone(first_dialog)
+                deadline = 0
+                while (win._queue_running or win._synth_worker is not None or win._retiring_workers) and deadline < 200:
+                    QTest.qWait(25)
+                    deadline += 1
+                self.assertFalse(win._queue_running)
+                self.assertEqual(len(win._queue), 0)
+                self.assertIsNone(win._synth_worker)
+                self.assertEqual(len(win._retiring_workers), 0)
+                self.assertIs(win._synth_dialog, first_dialog)
+                self.assertEqual(win.production_count, 5)
+                play_mock.assert_not_called()
+                wav_files = list(main_window.Path(tmp).glob("*.wav"))
+                self.assertEqual(len(wav_files), 5)
+        i18n.set_language("en")
+
+    def test_export_compressed_uses_no_window_flags_without_pydub(self):
+        import os
+        import subprocess
+        import tempfile
+        import numpy as np
+        import audio_compressor
+
+        ffmpeg = audio_compressor._ffmpeg_path()
+        if not audio_compressor.ffmpeg_available():
+            self.skipTest("ffmpeg gerekli")
+        win, _ = self._window({"ui_language": "tr"})
+        wav = np.sin(np.linspace(0, 200, 24000, dtype=np.float32)) * 0.2
+        captured_flags: list[int] = []
+        real_popen = subprocess.Popen
+
+        def spy_popen(*args, **kwargs):
+            captured_flags.append(int(kwargs.get("creationflags", 0)))
+            return real_popen(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_opus = main_window.Path(tmp) / "test.opus"
+            out_mp3 = main_window.Path(tmp) / "test.mp3"
+            with patch.object(main_window.subprocess, "Popen", side_effect=spy_popen):
+                win._export_compressed(wav, 24000, out_opus, "opus", "48k")
+                win._export_compressed(wav, 24000, out_mp3, "mp3", "128k")
+            self.assertTrue(out_opus.is_file() and out_opus.stat().st_size > 0)
+            self.assertTrue(out_mp3.is_file() and out_mp3.stat().st_size > 0)
+            if os.name == "nt":
+                expected = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                self.assertEqual(len(captured_flags), 2)
+                self.assertTrue(all(f & expected for f in captured_flags))
+        i18n.set_language("en")
+
+    def test_stt_cards_are_stacked_vertically(self):
+        win, _ = self._window({"ui_language": "tr"})
+        grid = win._stt_models_grid
+        self.assertGreater(grid.count(), 1)
+        for i in range(grid.count()):
+            row, col, _rs, _cs = grid.getItemPosition(i)
+            self.assertEqual(col, 0, f"STT kart {i} col={col}, 0 olmalı (alt alta)")
+        i18n.set_language("en")
+
+    def test_reset_all_settings_resets_autoplay_tray_and_opus(self):
+        win, _ = self._window({
+            "ui_language": "tr",
+            "auto_play_after_synth": True,
+            "MINIMIZE_TO_TRAY": True,
+            "output_format": "mp3",
+        })
+        with patch.object(main_window.QMessageBox, "question",
+                          return_value=main_window.QMessageBox.StandardButton.Yes):
+            win.on_reset_all_settings()
+        self.assertFalse(win._auto_play_after_synth)
+        self.assertFalse(win._auto_play_cb.isChecked())
+        self.assertFalse(win._tray_option.is_enabled())
+        self.assertFalse(win._tray_cb.isChecked())
+        self.assertEqual(win._output_format, "opus")
+        i18n.set_language("en")
+
+    def test_second_model_download_queues_instead_of_error_popup(self):
+        from PyQt6.QtTest import QTest
+
+        class FakeWorker:
+            def isRunning(self):
+                return True
+
+        win, _ = self._window({"ui_language": "tr"})
+        win._model_worker = FakeWorker()
+        win._active_model_download = ("stt", "balbal_v2")
+        with patch.object(main_window.QMessageBox, "information") as info_mock:
+            win._on_stt_model_install("parakeet_v2")
+        info_mock.assert_not_called()
+        self.assertEqual(win._model_download_queue, [("stt", "parakeet_v2")])
+        self.assertEqual(win._stt_model_cards["parakeet_v2"]["status"].text(), "Kuyrukta")
+
+        # Cancel removes from queue cleanly
+        win._on_cancel_card_download("stt", "parakeet_v2")
+        self.assertEqual(win._model_download_queue, [])
+
+        # Queue starts automatically when active download finishes
+        win._model_download_queue = [("stt", "parakeet_v2")]
+        win._model_worker = None
+        with patch.object(win, "_launch_stt_model_worker") as launch_mock:
+            win._on_stt_model_installed("balbal_v2", "ok")
+            QTest.qWait(30)
+        launch_mock.assert_called_once_with("parakeet_v2")
+        i18n.set_language("en")
+
+    def test_model_worker_finished_preserves_queue_and_starts_next(self):
+        """Worker 1 finishing must not wipe item 2 queued behind it."""
+        from PyQt6.QtCore import QObject
+        from PyQt6.QtTest import QTest
+
+        win, _ = self._window({"ui_language": "tr"})
+        worker = win._model_worker = QObject()
+        win._active_model_download = ("stt", "balbal_v2")
+        win._model_download_queue = [("stt", "parakeet_v2")]
+        with patch.object(win, "sender", return_value=worker), \
+             patch.object(win, "_launch_stt_model_worker") as launch_mock, \
+             patch.object(win, "_on_background_worker_finished"):
+            win._on_model_worker_finished()
+            # Queue survives the finished handler untouched...
+            self.assertEqual(win._model_download_queue, [("stt", "parakeet_v2")])
+            self.assertIsNone(win._model_worker)
+            self.assertIsNone(win._active_model_download)
+            # ...and the queued item starts via the deferred timer path.
+            QTest.qWait(30)
+        launch_mock.assert_called_once_with("parakeet_v2")
+        i18n.set_language("en")
+
+    def test_model_worker_finished_ignores_stale_worker(self):
+        """A finished signal from a non-active worker keeps the live one."""
+        from PyQt6.QtCore import QObject
+
+        win, _ = self._window({"ui_language": "tr"})
+        live = win._model_worker = QObject()
+        stale = QObject()
+        win._active_model_download = ("tts", "ema")
+        win._model_download_queue = [("stt", "parakeet_v2")]
+        with patch.object(win, "sender", return_value=stale), \
+             patch.object(win, "_on_background_worker_finished"):
+            win._on_model_worker_finished()
+        self.assertIs(win._model_worker, live)
+        self.assertEqual(win._active_model_download, ("tts", "ema"))
+        self.assertEqual(win._model_download_queue, [("stt", "parakeet_v2")])
+        i18n.set_language("en")
+
+    def test_cancel_card_download_only_cancels_matching_active_item(self):
+        win, _ = self._window({"ui_language": "tr"})
+        with patch.object(win, "on_cancel_model_install") as cancel_mock:
+            # Active is None: clicking an unrelated card must not cancel.
+            win._active_model_download = None
+            win._model_download_queue = []
+            win._on_cancel_card_download("stt", "parakeet_v2")
+            cancel_mock.assert_not_called()
+            # Active mismatched: unrelated card must not cancel it either.
+            win._active_model_download = ("stt", "balbal_v2")
+            win._on_cancel_card_download("stt", "parakeet_v2")
+            cancel_mock.assert_not_called()
+            win._on_cancel_card_download("tts", "balbal_v2")
+            cancel_mock.assert_not_called()
+            # Matching active item: cancel fires exactly once.
+            win._on_cancel_card_download("stt", "balbal_v2")
+            cancel_mock.assert_called_once_with()
+        i18n.set_language("en")
+
+    def test_save_settings_preserves_custom_model_paths(self):
+        saved_store = {
+            "ui_language": "tr",
+            "custom_model_paths": {"stt": {"whisper_turbo": "D:/Models/whisper"}},
+        }
+        win, saved = self._window(dict(saved_store))
+        # Simulate in-memory settings being stale (missing custom_model_paths) while disk has it
+        win.settings = {"ui_language": "tr"}
+        with patch.object(main_window, "load_settings", return_value=dict(saved_store)):
+            win._save_current_settings()
+            self.assertEqual(
+                saved[-1].get("custom_model_paths"),
+                saved_store["custom_model_paths"],
+            )
+            win._settings_saved_on_close = False
+            win._save_before_close()
+            self.assertEqual(
+                saved[-1].get("custom_model_paths"),
+                saved_store["custom_model_paths"],
+            )
+        i18n.set_language("en")
+
+    def test_initial_model_scan_auto_links_and_marks_done(self):
+        from pathlib import Path
+        from app.model_scanner import DiscoveredModel
+
+        win, saved = self._window({"ui_language": "tr"})
+        fake_entry = DiscoveredModel(
+            category="stt",
+            engine_key="whisper_turbo",
+            label="Whisper large-v3-turbo",
+            path=Path("D:/Models/whisper"),
+            size_bytes=1024,
+            already_linked=False,
+        )
+        with patch("app.model_manager.is_linked", return_value=False), \
+             patch("app.model_manager.stt_state_for", return_value=SimpleNamespace(installed=False)), \
+             patch("app.model_manager.link_local_model") as link_mock, \
+             patch.object(win, "_refresh_models_page"), \
+             patch.object(win, "_populate_stt_engine_combo"):
+            win._on_initial_model_scan_done([fake_entry])
+        link_mock.assert_called_once_with("stt", "whisper_turbo", fake_entry.path)
+        self.assertTrue(saved[-1].get("initial_model_scan_done"))
+        i18n.set_language("en")
+
 
 if __name__ == "__main__":
     unittest.main()

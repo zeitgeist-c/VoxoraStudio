@@ -99,13 +99,14 @@ class OutputFormatUiTests(unittest.TestCase):
         self.addCleanup(window.deleteLater)
         return window
 
-    def test_default_selection_is_mp3_high_quality(self):
+    def test_default_selection_is_opus_default_quality(self):
         window = self._headless_window()
         self.assertEqual(window._output_format, DEFAULT_OUTPUT_FORMAT)
-        self.assertTrue(window.format_tiles[OUTPUT_FORMAT_MP3].is_selected())
+        self.assertEqual(DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMAT_OPUS)
+        self.assertTrue(window.format_tiles[OUTPUT_FORMAT_OPUS].is_selected())
         self.assertFalse(window.format_tiles[OUTPUT_FORMAT_WAV].is_selected())
         self.assertTrue(window.quality_combo.isEnabled())
-        self.assertEqual(window.quality_combo.currentData(), DEFAULT_MP3_BITRATE)
+        self.assertEqual(window.quality_combo.currentData(), DEFAULT_OPUS_BITRATE)
 
     def test_selecting_wav_disables_quality(self):
         window = self._headless_window()
@@ -145,12 +146,12 @@ class OutputFormatUiTests(unittest.TestCase):
         self.assertEqual(window.quality_combo.currentData(), DEFAULT_OPUS_BITRATE)
 
     def test_reset_restores_defaults(self):
-        window = self._headless_window({"output_format": "opus", "opus_bitrate": "96k"})
+        window = self._headless_window({"output_format": "mp3", "mp3_bitrate": "128k"})
         with patch.object(main_window.QMessageBox, "question",
                           return_value=main_window.QMessageBox.StandardButton.Yes):
             window.on_reset_all_settings()
-        self.assertEqual(window._output_format, DEFAULT_OUTPUT_FORMAT)
-        self.assertEqual(window.quality_combo.currentData(), DEFAULT_MP3_BITRATE)
+        self.assertEqual(window._output_format, OUTPUT_FORMAT_OPUS)
+        self.assertEqual(window.quality_combo.currentData(), DEFAULT_OPUS_BITRATE)
 
     def test_history_selection_restores_format(self):
         window = self._headless_window()

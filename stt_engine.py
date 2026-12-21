@@ -165,6 +165,8 @@ class STTEngine:
         *,
         language: str | None = None,
         timestamps: bool = False,
+        progress_callback: Callable[[int, str, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> TranscriptResult:
         """Transcribe an audio/video file using the selected STT engine."""
         source = Path(audio_path)
@@ -175,7 +177,13 @@ class STTEngine:
         lang = None if not language or language == "auto" else language
 
         if self.engine_spec.runtime == "whisper_cpp":
-            return self._transcribe_whisper_turbo(source, lang, use_timestamps)
+            return self._transcribe_whisper_turbo(
+                source,
+                lang,
+                use_timestamps,
+                progress_callback=progress_callback,
+                should_stop=should_stop,
+            )
 
         weights = _stt_weights_dir(self.engine_name)
         if not weights.is_dir():
@@ -188,11 +196,16 @@ class STTEngine:
         if self.engine_spec.runtime == "onnx":
             from app import balbal_onnx
 
+            if progress_callback:
+                progress_callback(5, "Model yükleniyor", self.engine_spec.label)
             engine = balbal_onnx.BalbalOnnxEngine(
                 weights, status_callback=self._status
             ).load()
             text, raw_segments, duration_sec = engine.transcribe(
-                source, timestamps=use_timestamps
+                source,
+                timestamps=use_timestamps,
+                progress_callback=progress_callback,
+                should_stop=should_stop,
             )
             segments = [
                 TranscriptSegment(start=float(s), end=float(e), text=txt)
@@ -209,13 +222,19 @@ class STTEngine:
         if self.engine_spec.runtime in ("sherpa_onnx", "qwen_asr"):
             from app import sherpa_stt
 
+            if progress_callback:
+                progress_callback(5, "Model yükleniyor", self.engine_spec.label)
             engine = sherpa_stt.SherpaSttEngine(
                 self.engine_name,
                 weights,
                 status_callback=self._status,
             ).load(language=lang)
             text, raw_segments, duration_sec = engine.transcribe(
-                source, language=lang, timestamps=use_timestamps
+                source,
+                language=lang,
+                timestamps=use_timestamps,
+                progress_callback=progress_callback,
+                should_stop=should_stop,
             )
             segments = [
                 TranscriptSegment(start=float(s), end=float(e), text=txt)
@@ -238,6 +257,9 @@ class STTEngine:
         source: Path,
         language: str | None,
         use_timestamps: bool,
+        *,
+        progress_callback: Callable[[int, str, str], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> TranscriptResult:
         weights = _stt_weights_dir(self.engine_name)
         try:
@@ -249,19 +271,41 @@ class STTEngine:
             from app import hardware
 
             model_ref = str(weights) if weights.is_dir() else "large-v3-turbo"
-            device = "cuda" if hardware.detect().cuda else "cpu"
-            compute = "float16" if device == "cuda" else "int8"
-            self._status(f"{self.engine_spec.label} ({device}) yükleniyor…")
-            model = WhisperModel(model_ref, device=device, compute_type=compute)
-            self._status("Ses dosyası yazıya çevriliyor…")
+            if progress_callback:
+                progress_callback(5, "Model yükleniyor", self.engine_spec.label)
+            model = None
+            active_device = "cpu"
+            if hardware.detect().cuda:
+                for ct in ("float16", "int8_float16", "int8"):
+                    try:
+                        self._status(f"{self.engine_spec.label} (CUDA/{ct}) yükleniyor…")
+                        model = WhisperModel(model_ref, device="cuda", compute_type=ct)
+                        active_device = f"cuda/{ct}"
+                        break
+                    except Exception as exc:
+                        log.warning("Whisper CUDA (%s) yüklenemedi: %s", ct, exc)
+            if model is None:
+                self._status(f"{self.engine_spec.label} (CPU/int8) yükleniyor…")
+                model = WhisperModel(model_ref, device="cpu", compute_type="int8")
+                active_device = "cpu/int8"
+            self._status(f"Ses dosyası yazıya çevriliyor ({active_device})…")
+            if progress_callback:
+                progress_callback(15, "Yazıya çevriliyor", active_device)
             raw_segments, info = model.transcribe(str(source), language=language)
+            total_dur = float(getattr(info, "duration", 0.0) or 0.0)
             segments: list[TranscriptSegment] = []
             text_parts: list[str] = []
             for seg in raw_segments:
+                if should_stop and should_stop():
+                    raise RuntimeError("CANCELLED")
                 piece = (seg.text or "").strip()
                 if not piece:
                     continue
                 text_parts.append(piece)
+                if total_dur > 0 and progress_callback:
+                    pct = int(15 + 80 * min(1.0, float(seg.end) / total_dur))
+                    snippet = piece[:60] + ("…" if len(piece) > 60 else "")
+                    progress_callback(pct, "Yazıya çevriliyor", snippet)
                 if use_timestamps:
                     segments.append(
                         TranscriptSegment(
@@ -270,12 +314,14 @@ class STTEngine:
                             text=piece,
                         )
                     )
+            if progress_callback:
+                progress_callback(100, "Tamamlandı", "")
             return TranscriptResult(
                 text=" ".join(text_parts).strip(),
                 segments=segments,
                 language=str(getattr(info, "language", language or "auto")),
                 engine_key=self.engine_name,
-                duration_sec=float(getattr(info, "duration", 0.0) or 0.0),
+                duration_sec=total_dur,
             )
 
         raise RuntimeError(

@@ -19,6 +19,7 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -312,6 +313,75 @@ def state_for(engine: str) -> EngineState:
     )
 
 
+def _find_pip_python(*, require_voxcpm_abi: bool = False) -> tuple[list[str], tuple[int, int]] | None:
+    """Locate a Python interpreter with ``pip`` suitable for installing engine runtimes.
+
+    In source runs, uses ``sys.executable``. In packaged (.exe) runs, probes
+    standard Windows Python installations (preferring 3.11, then 3.12, then 3.10).
+    """
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+    def _probe(cmd: list[str]) -> tuple[int, int] | None:
+        try:
+            proc = subprocess.run(
+                [
+                    *cmd,
+                    "-c",
+                    "import sys, pip; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=creationflags,
+            )
+            if proc.returncode != 0:
+                return None
+            parts = (proc.stdout or "").strip().splitlines()[-1].split(".")
+            if len(parts) < 2:
+                return None
+            return (int(parts[0]), int(parts[1]))
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return None
+
+    def _abi_ok(ver: tuple[int, int]) -> bool:
+        return ((3, 10) <= ver < (3, 13)) if require_voxcpm_abi else (ver >= (3, 10))
+
+    if not getattr(sys, "frozen", False):
+        ver = sys.version_info[:2]
+        if not _abi_ok(ver):
+            return None
+        return ([sys.executable], ver)
+
+    candidates: list[list[str]] = []
+    if shutil.which("py"):
+        candidates.extend([["py", "-3.11"], ["py", "-3.12"], ["py", "-3.10"]])
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        for tag in ("Python311", "Python312", "Python310"):
+            exe = Path(local_app) / "Programs" / "Python" / tag / "python.exe"
+            if exe.is_file():
+                candidates.append([str(exe)])
+    for tag in ("Python311", "Python312", "Python310"):
+        exe = Path(f"C:/{tag}/python.exe")
+        if exe.is_file():
+            candidates.append([str(exe)])
+    for name in ("python", "python3"):
+        found = shutil.which(name)
+        if found:
+            candidates.append([found])
+
+    seen: set[tuple[str, ...]] = set()
+    for cmd in candidates:
+        key = tuple(c.lower() for c in cmd)
+        if key in seen:
+            continue
+        seen.add(key)
+        ver = _probe(cmd)
+        if ver is not None and _abi_ok(ver):
+            return (cmd, ver)
+    return None
+
+
 def _install_pip_runtime(
     rt_key: str,
     packages: list[str],
@@ -321,22 +391,24 @@ def _install_pip_runtime(
     should_stop=None,
 ) -> None:
     """Install engine Python dependencies into an isolated staging site-packages folder."""
-    if getattr(sys, "frozen", False):
-        raise downloader.DownloadError(
-            t(
-                "Paketli sürümde pip ile motor kurulumu yapılamaz. "
-                "Bu motoru kaynak koddan (Python 3.10–3.12) çalıştırabilir veya .vxp paketini bekleyebilirsiniz."
-            )
-        )
-    if any(pkg.lower().startswith("voxcpm") for pkg in packages):
-        ver = sys.version_info[:2]
-        if not ((3, 10) <= ver < (3, 13)):
+    is_voxcpm = any(pkg.lower().startswith("voxcpm") for pkg in packages)
+    found = _find_pip_python(require_voxcpm_abi=is_voxcpm)
+    if found is None:
+        if getattr(sys, "frozen", False):
             raise downloader.DownloadError(
                 t(
-                    "VoxCPM2 için Python 3.10–3.12 gerekir (mevcut sürüm: {v}).",
-                    v=f"{ver[0]}.{ver[1]}",
+                    "Paketli sürümde bu motorun kütüphanelerini kurmak için bilgisayarda "
+                    "pip içeren Python 3.10–3.12 (önerilen: 3.11) bulunmalıdır."
                 )
             )
+        ver = sys.version_info[:2]
+        raise downloader.DownloadError(
+            t(
+                "VoxCPM2 için Python 3.10–3.12 gerekir (mevcut sürüm: {v}).",
+                v=f"{ver[0]}.{ver[1]}",
+            )
+        )
+    py_cmd, py_ver = found
     if not packages:
         raise downloader.DownloadError(t("Kurulacak motor paketi tanımlı değil."))
 
@@ -346,7 +418,7 @@ def _install_pip_runtime(
         packages_dir = staging / "site-packages"
         packages_dir.mkdir(parents=True, exist_ok=True)
         cmd = [
-            sys.executable,
+            *py_cmd,
             "-m",
             "pip",
             "install",
@@ -354,9 +426,19 @@ def _install_pip_runtime(
             str(packages_dir),
             "--no-user",
             "--disable-pip-version-check",
-            *packages,
         ]
-        log.info("Motor çalışma zamanı pip ile kuruluyor (%s): %s", rt_key, " ".join(packages))
+        try:
+            from app import hardware
+
+            if is_voxcpm and hardware.detect().cuda:
+                cmd.extend(["--extra-index-url", "https://download.pytorch.org/whl/cu124"])
+        except Exception:
+            pass
+        cmd.extend(packages)
+        log.info(
+            "Motor çalışma zamanı pip ile kuruluyor (%s, Python %d.%d): %s",
+            rt_key, py_ver[0], py_ver[1], " ".join(packages),
+        )
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         proc = subprocess.Popen(
             cmd,
@@ -376,7 +458,7 @@ def _install_pip_runtime(
             time.sleep(0.2)
         if proc.returncode != 0:
             err = (proc.stderr.read() if proc.stderr else "").strip()
-            tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
+            tail = " | ".join(err.splitlines()[-4:]) if err else f"exit code {proc.returncode}"
             raise downloader.DownloadError(
                 t("Motor bağımlılıkları kurulamadı ({rt}): {err}", rt=rt_key, err=tail)
             )

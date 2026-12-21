@@ -60,12 +60,37 @@ def play_tensor(wav, sr: int, blocking: bool = False) -> None:
 
 
 def _read_via_pydub(path: str) -> tuple[np.ndarray, int]:
-    """pydub (ffmpeg) ile çöz: soundfile'ın tanımadığı kaplar için yedek yol."""
+    """Decode audio containers unsupported by soundfile using ffmpeg without flashing a console."""
     if not _HAS_PYDUB:
         raise RuntimeError("Ses çözülemedi; pydub/ffmpeg gerekli.")
-    seg = AudioSegment.from_file(path).set_channels(1).set_sample_width(2)
-    arr = np.array(seg.get_array_of_samples(), dtype=np.float32) / 32768.0
-    return arr, int(seg.frame_rate)
+    import subprocess
+    from audio_compressor import _ffmpeg_path, _no_window_flags
+
+    target_sr = 48000
+    cmd = [
+        _ffmpeg_path(),
+        "-nostdin",
+        "-v", "error",
+        "-i", str(path),
+        "-f", "f32le",
+        "-ac", "1",
+        "-ar", str(target_sr),
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=120,
+            creationflags=_no_window_flags(),
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Ses dosyası çözülemedi: {exc}") from exc
+    if proc.returncode != 0 or not proc.stdout:
+        stderr = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Ses dosyası çözülemedi: {stderr or 'ffmpeg hatası'}")
+    arr = np.frombuffer(proc.stdout, dtype="<f4").copy()
+    return arr, target_sr
 
 
 def play_file(path: str, blocking: bool = False) -> None:

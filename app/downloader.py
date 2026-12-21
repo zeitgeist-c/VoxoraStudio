@@ -46,10 +46,10 @@ __all__ = [
 ]
 
 _CHUNK = 128 * 1024
-_TIMEOUT = 20
+_TIMEOUT = 45
 _USER_AGENT = "VoxoraStudio/1.0 (+https://github.com/zeitgeist-c/VoxoraStudio)"
 #: attempts per file (resuming where it left off).
-_ATTEMPTS = 3
+_ATTEMPTS = 5
 
 
 class DownloadError(Exception):

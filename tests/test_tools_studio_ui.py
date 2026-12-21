@@ -54,13 +54,18 @@ class ToolsStudioUiTests(unittest.TestCase):
         win._switch_tool(0)
         self.assertEqual(win.btn_compress_start.text(), "Sıkıştırmayı Başlat")
 
-        # Sistem Bilgisi moved into Settings tab (index 6)
-        self.assertEqual(len(win._settings_cat_buttons), 7)
-        self.assertEqual(win._settings_stack.count(), 7)
+        # Reset merged into Updates tab (index 4); Sistem Bilgisi at index 5 with inline details
+        self.assertEqual(len(win._settings_cat_buttons), 6)
+        self.assertEqual(win._settings_stack.count(), 6)
         win._switch_page(4, animate=False)
-        win._switch_settings_cat(6)
-        self.assertEqual(win._settings_stack.currentIndex(), 6)
-        self.assertTrue(win._settings_stack.widget(6).isAncestorOf(win.btn_system_info))
+        win._switch_settings_cat(4)
+        self.assertEqual(win._settings_stack.currentIndex(), 4)
+        self.assertTrue(win._settings_stack.widget(4).isAncestorOf(win.btn_reset_settings))
+        win._switch_settings_cat(5)
+        self.assertEqual(win._settings_stack.currentIndex(), 5)
+        self.assertTrue(win._settings_stack.widget(5).isAncestorOf(win.gpu_label))
+        self.assertTrue(win._settings_stack.widget(5).isAncestorOf(win._sys_engines_label))
+        self.assertFalse(hasattr(win, "btn_system_info"))
 
     def test_ui_chime_sounds_valid_wav_and_safe_offscreen(self):
         from app import ui_sounds

@@ -225,6 +225,76 @@ class SttLayoutBUiTests(unittest.TestCase):
         self.assertTrue(win.btn_stt_save_vtt.isEnabled())
         i18n.set_language("en")
 
+    def test_stt_production_screen_has_live_timestamp_checkbox_synced_with_settings(self):
+        win, _ = self._window({"ui_language": "tr"})
+        # whisper_turbo supports timestamps
+        win._stt_engine_name = "whisper_turbo"
+        win._apply_stt_engine_ui_state("whisper_turbo")
+        self.assertTrue(win.stt_live_timestamps_cb.isEnabled())
+        win.stt_live_timestamps_cb.setChecked(False)
+        self.assertFalse(win._stt_timestamps_pref)
+        self.assertFalse(win.stt_timestamps_cb.isChecked())
+        win.stt_live_timestamps_cb.setChecked(True)
+        self.assertTrue(win._stt_timestamps_pref)
+        self.assertTrue(win.stt_timestamps_cb.isChecked())
+
+        # balbal_v2 does not support timestamps -> locked off
+        win._stt_engine_name = "balbal_v2"
+        win._apply_stt_engine_ui_state("balbal_v2")
+        self.assertFalse(win.stt_live_timestamps_cb.isEnabled())
+        self.assertFalse(win.stt_live_timestamps_cb.isChecked())
+        i18n.set_language("en")
+
+    def test_transcribe_opens_progress_dialog_and_updates_eta(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+            audio_file = Path(tf.name)
+            tf.write(b"RIFF")
+        try:
+            win, _ = self._window({"ui_language": "tr"})
+            win._stt_audio_path = str(audio_file)
+            with patch("app.main_window.TranscribeWorker") as worker_cls:
+                fake_worker = worker_cls.return_value
+                fake_worker.isRunning.return_value = False
+                ok = win.on_transcribe()
+            self.assertTrue(ok)
+            self.assertIsNotNone(win._stt_dialog)
+            win._stt_dialog._seconds = 10
+            win._on_stt_progress(50, "Yazıya çevriliyor", "Parça 1/2")
+            self.assertIn("%50", win._stt_dialog.status_label.text())
+            self.assertIn("Kalan", win._stt_dialog.status_label.text())
+            self.assertEqual(win.progress.value(), 500)
+            win._stt_dialog.close()
+        finally:
+            audio_file.unlink(missing_ok=True)
+        i18n.set_language("en")
+
+    def test_gpu_first_provider_selection(self):
+        from app import hardware
+
+        with patch.object(hardware, "detect", return_value=hardware.HardwareProfile(cuda=True, gpu_name="RTX 4070")), \
+             patch("onnxruntime.get_available_providers", return_value=["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]):
+            self.assertEqual(
+                hardware.preferred_onnx_providers(allow_directml=True),
+                ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"],
+            )
+            self.assertEqual(
+                hardware.preferred_onnx_providers(allow_directml=False),
+                ["CUDAExecutionProvider", "CPUExecutionProvider"],
+            )
+            self.assertEqual(
+                hardware.preferred_sherpa_providers(),
+                ["cuda", "directml", "cpu"],
+            )
+
+        with patch.object(hardware, "detect", return_value=hardware.HardwareProfile(cuda=False, other_gpu=True, other_gpu_name="AMD Radeon")):
+            self.assertEqual(
+                hardware.preferred_sherpa_providers(),
+                ["directml", "cpu"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

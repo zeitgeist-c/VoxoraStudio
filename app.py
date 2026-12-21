@@ -56,6 +56,15 @@ def main():
     # eski taşınabilir kurulumdan ayar/geçmiş devral (yalnız ilk açılışta).
     from app import paths as app_paths
     app_paths.ensure_user_dirs()
+    try:
+        import faulthandler
+
+        crash_log = app_paths.logs_dir() / "crash.log"
+        crash_log.parent.mkdir(parents=True, exist_ok=True)
+        _crash_fp = open(crash_log, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_crash_fp, all_threads=True)
+    except Exception:
+        log.debug("Could not enable faulthandler crash log.", exc_info=True)
     migrated_note = app_paths.migrate_legacy_state()
     # Önceki kapanışta yarım kalan delta güncellemesi varsa şimdi uygula.
     from app import updater as updater_mod

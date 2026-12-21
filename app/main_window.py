@@ -15,10 +15,12 @@ içerir.
 from __future__ import annotations
 from i18n import t, set_language as ui_set_language, language as ui_language, LANGUAGES as UI_LANGUAGES
 
+import gc
 import logging
 import os
 import re
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -84,7 +86,7 @@ from .constants import (
 from . import engines as engine_registry
 from . import stt_engines as stt_registry
 from .branding import BRAND_PRIMARY, BRAND_SECONDARY, DISPLAY_NAME, __version__
-from .dialogs import ModelLoadDialog, SynthesisDialog, VoiceGuideDialog
+from .dialogs import ModelLoadDialog, SynthesisDialog, TranscribeDialog, VoiceGuideDialog
 from .icons import navigation_icon
 from .theme import (
     application_icon,
@@ -323,13 +325,17 @@ class MainWindow(QMainWindow):
         self._loader: QThread | None = None
         self._loader_seq: int = 0
         self._synth_worker: SynthWorker | None = None
+        self._retiring_workers: list[QThread] = []
         self._synth_dialog: SynthesisDialog | None = None
         self._synth_cancel_requested = False
         self._history_query: str = ""  # History search filter
         self._history_kind_filter: str = "ALL"  # ALL | tts | stt
         self._queue: list[str] = []  # Batch production queue
+        self._queue_total: int = 0
+        self._queue_completed: int = 0
         self._voice_warning_dismissed: bool = False  # In-session: do not show the modal again
         self._queue_running: bool = False
+        self._auto_play_after_synth: bool = False
         self.production_count: int = int(self.settings.get("production_count", 0))
         self._compress_files: list[str] = []
         self._compress_worker: CompressWorker | None = None
@@ -347,10 +353,14 @@ class MainWindow(QMainWindow):
         self._resolved_theme = "dark"
         self._page_transition = None
         self._model_worker = None
+        self._model_download_queue: list[tuple[str, str]] = []
+        self._active_model_download: tuple[str, str] | None = None
         self._stt_engine_name: str = stt_registry.DEFAULT_STT_ENGINE
         self._stt_audio_path: str | None = None
         self._stt_result = None
         self._stt_worker: TranscribeWorker | None = None
+        self._stt_dialog: TranscribeDialog | None = None
+        self._auto_scan_worker = None
         self._stt_timestamps_pref: bool = bool(self.settings.get("stt_timestamps", True))
         self._models_category: str = "TTS"
         self._models_lang_filter: str = "ALL"
@@ -384,6 +394,11 @@ class MainWindow(QMainWindow):
         self._update_timer.start(30_000)
         # First launch after an update: quietly clean old version folders.
         QTimer.singleShot(2_500, self._run_update_cleanup)
+        # First launch: silently scan priority folders in the background for existing local models.
+        self._auto_scan_timer = QTimer(self)
+        self._auto_scan_timer.setSingleShot(True)
+        self._auto_scan_timer.timeout.connect(self._maybe_start_initial_model_scan)
+        self._auto_scan_timer.start(1_500)
         # First theme load: apply when set (comboBox triggers setCurrentIndex later)
         theme = self.settings.get("theme", "dark") if self.settings else "dark"
         self._resolved_theme = apply_theme(QApplication.instance(), theme)
@@ -978,10 +993,12 @@ class MainWindow(QMainWindow):
         source_card.content_layout.addLayout(lang_row)
 
         ts_row = QHBoxLayout()
-        ts_lbl = QLabel(t("Zaman damgası"))
-        self._bind_text(ts_lbl.setText, "Zaman damgası")
+        ts_row.setSpacing(8)
+        self.stt_live_timestamps_cb = QCheckBox(t("Zaman damgası ekle"))
+        self._bind_text(self.stt_live_timestamps_cb.setText, "Zaman damgası ekle")
+        self.stt_live_timestamps_cb.toggled.connect(self._on_stt_timestamps_toggled)
         self.stt_ts_status_pill = StatusPill(t("Açık"), "info")
-        ts_row.addWidget(ts_lbl)
+        ts_row.addWidget(self.stt_live_timestamps_cb)
         ts_row.addStretch(1)
         ts_row.addWidget(self.stt_ts_status_pill)
         source_card.content_layout.addLayout(ts_row)
@@ -1061,8 +1078,7 @@ class MainWindow(QMainWindow):
             ("Çıktı", "folder", 2),
             ("Görünüm", "settings", 3),
             ("Güncelleme", "upload", 4),
-            ("Sıfırla", "reset", 5),
-            ("Sistem Bilgisi", "info", 6),
+            ("Sistem Bilgisi", "info", 5),
         ]
         self._settings_cat_icon_names = [icon_name for _, icon_name, _ in cat_items]
         for label, icon_name, index in cat_items:
@@ -1340,6 +1356,14 @@ class MainWindow(QMainWindow):
         self.output_format_note.setWordWrap(True)
         mark_muted(self.output_format_note)
         output_panel_grid.addWidget(self.output_format_note, 3, 1, 1, 3)
+        self._auto_play_cb = QCheckBox(t("Üretim bitince otomatik oynat"))
+        self._auto_play_cb.setChecked(False)
+        self._auto_play_cb.toggled.connect(self._on_auto_play_toggled)
+        self._bind_text(self._auto_play_cb.setText, "Üretim bitince otomatik oynat")
+        lbl_auto_play = QLabel()
+        self._bind_text(lbl_auto_play.setText, "Otomatik oynatma")
+        output_panel_grid.addWidget(lbl_auto_play, 4, 0)
+        output_panel_grid.addWidget(self._auto_play_cb, 4, 1, 1, 3)
         output_panel_grid.setColumnStretch(3, 1)
         output_card.content_layout.addLayout(output_panel_grid)
 
@@ -1463,14 +1487,7 @@ class MainWindow(QMainWindow):
         update_grid.setColumnStretch(0, 1)
         update_card.content_layout.addLayout(update_grid)
         update_col.addWidget(update_card)
-        update_col.addStretch(1)
-        self._settings_stack.addWidget(update_panel)
 
-        # Category 4: Reset
-        reset_panel = QWidget()
-        reset_col = QVBoxLayout(reset_panel)
-        reset_col.setContentsMargins(0, 0, 0, 0)
-        reset_col.setSpacing(14)
         reset_card = SectionCard(t("Sıfırlama"), t("Tüm ayarları varsayılana döndürür; geçmiş korunur."))
         self._bind_card(reset_card, "Sıfırlama", "Tüm ayarları varsayılana döndürür; geçmiş korunur.")
         self.btn_reset_settings = ActionButton(t("Tüm Ayarları Sıfırla"), variant="destructive", icon_name="reset")
@@ -1480,26 +1497,64 @@ class MainWindow(QMainWindow):
             "Tüm ayarları varsayılana döndürür (geçmiş korunur)",
         )
         self.btn_reset_settings.clicked.connect(self.on_reset_all_settings)
-        reset_card.content_layout.addWidget(self.btn_reset_settings)
-        reset_col.addWidget(reset_card)
-        reset_col.addStretch(1)
-        self._settings_stack.addWidget(reset_panel)
+        reset_card.content_layout.addWidget(self.btn_reset_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+        update_col.addWidget(reset_card)
+        update_col.addStretch(1)
+        self._settings_stack.addWidget(update_panel)
 
-        # Kategori 6: Sistem Bilgisi
+        # Kategori 5: Sistem Bilgisi (tüm ayrıntılar satır içi)
         sys_body = QWidget()
         sys_col = QVBoxLayout(sys_body)
         sys_col.setContentsMargins(0, 0, 0, 0)
         sys_col.setSpacing(14)
-        sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA ve ffmpeg durumu."))
-        self._bind_card(sys_card, "Sistem", "Motor, GPU, CUDA ve ffmpeg durumu.")
+        sys_card = SectionCard(t("Sistem"), t("Motor, GPU, CUDA, bellek ve ffmpeg durumu."))
+        self._bind_card(sys_card, "Sistem", "Motor, GPU, CUDA, bellek ve ffmpeg durumu.")
         self.device_label = QLabel(t("Cihaz: hazırlanıyor"))
         self.gpu_label = QLabel(t("GPU: kontrol ediliyor"))
-        self.btn_system_info = ActionButton(t("Ayrıntılı Bilgi"), variant="secondary", icon_name="info")
-        self._bind_text(self.btn_system_info.setText, "Ayrıntılı Bilgi")
+        self.btn_system_refresh = ActionButton(t("Yenile"), variant="secondary", size="small", icon_name="refresh")
+        self._bind_text(self.btn_system_refresh.setText, "Yenile")
+        self.btn_system_refresh.clicked.connect(lambda _c=False: self._refresh_system_labels(force=True))
+        sys_card.add_header_widget(self.btn_system_refresh)
         sys_card.content_layout.addWidget(self.device_label)
         sys_card.content_layout.addWidget(self.gpu_label)
-        sys_card.content_layout.addWidget(self.btn_system_info, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self._sys_info_grid = QGridLayout()
+        self._sys_info_grid.setContentsMargins(0, 8, 0, 0)
+        self._sys_info_grid.setHorizontalSpacing(18)
+        self._sys_info_grid.setVerticalSpacing(6)
+        self._sys_info_values: dict[str, QLabel] = {}
+        sys_rows = (
+            ("engine", "Motor"),
+            ("gpu", "GPU"),
+            ("cuda", "CUDA"),
+            ("vram", "VRAM"),
+            ("ram", "RAM"),
+            ("cpu", "İşlemci"),
+            ("disk", "Boş disk"),
+            ("ffmpeg", "FFmpeg"),
+        )
+        for r_idx, (key, title_key) in enumerate(sys_rows):
+            lbl_k = QLabel(t(title_key))
+            mark_muted(lbl_k)
+            self._bind_text(lbl_k.setText, title_key)
+            lbl_v = QLabel("—")
+            lbl_v.setWordWrap(True)
+            lbl_v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._sys_info_grid.addWidget(lbl_k, r_idx, 0)
+            self._sys_info_grid.addWidget(lbl_v, r_idx, 1)
+            self._sys_info_values[key] = lbl_v
+        self._sys_info_grid.setColumnStretch(1, 1)
+        sys_card.content_layout.addLayout(self._sys_info_grid)
         sys_col.addWidget(sys_card)
+
+        self._sys_engines_card = SectionCard(t("Motor Uyumluluğu"), t("Her ses motorunun bu bilgisayardaki durumu."))
+        self._bind_card(self._sys_engines_card, "Motor Uyumluluğu", "Her ses motorunun bu bilgisayardaki durumu.")
+        self._sys_engines_label = QLabel("")
+        self._sys_engines_label.setWordWrap(True)
+        self._sys_engines_label.setTextFormat(Qt.TextFormat.RichText)
+        self._sys_engines_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._sys_engines_card.content_layout.addWidget(self._sys_engines_label)
+        sys_col.addWidget(self._sys_engines_card)
         sys_col.addStretch(1)
         self._settings_stack.addWidget(sys_body)
 
@@ -1873,7 +1928,7 @@ class MainWindow(QMainWindow):
 
             btn_cancel = ActionButton(t("İptal"), variant="destructive", size="small", icon_name="stop")
             btn_cancel.setVisible(False)
-            btn_cancel.clicked.connect(self.on_cancel_model_install)
+            btn_cancel.clicked.connect(lambda _c=False, key=spec.key: self._on_cancel_card_download("tts", key))
             row.addWidget(btn_cancel)
 
             remove = ActionButton(t("Kaldır"), variant="secondary", size="small", icon_name="delete")
@@ -1900,7 +1955,7 @@ class MainWindow(QMainWindow):
         self._tts_models_grid.setColumnStretch(1, 1)
         col.addWidget(self._tts_models_grid_widget)
 
-        # 2-column STT model cards grid
+        # Single-column vertical STT model cards
         self._stt_models_grid_widget = QWidget()
         self._stt_models_grid = QGridLayout(self._stt_models_grid_widget)
         self._stt_models_grid.setContentsMargins(0, 0, 0, 0)
@@ -1989,7 +2044,7 @@ class MainWindow(QMainWindow):
 
             btn_cancel = ActionButton(t("İptal"), variant="destructive", size="small", icon_name="stop")
             btn_cancel.setVisible(False)
-            btn_cancel.clicked.connect(self.on_cancel_model_install)
+            btn_cancel.clicked.connect(lambda _c=False, key=spec.key: self._on_cancel_card_download("stt", key))
             row.addWidget(btn_cancel)
 
             btn_remove = ActionButton(t("Kaldır"), variant="secondary", size="small", icon_name="delete")
@@ -2003,7 +2058,7 @@ class MainWindow(QMainWindow):
             row.addWidget(action)
 
             card.content_layout.addLayout(row)
-            self._stt_models_grid.addWidget(card, idx // 2, idx % 2)
+            self._stt_models_grid.addWidget(card, idx, 0)
             self._stt_model_cards[spec.key] = {
                 "card": card,
                 "status": status,
@@ -2018,7 +2073,6 @@ class MainWindow(QMainWindow):
                 "badge_bindings": stt_badge_bindings,
             }
         self._stt_models_grid.setColumnStretch(0, 1)
-        self._stt_models_grid.setColumnStretch(1, 1)
         self._stt_models_grid_widget.setVisible(False)
         col.addWidget(self._stt_models_grid_widget)
 
@@ -2126,10 +2180,20 @@ class MainWindow(QMainWindow):
             widgets["card"].setProperty("unavailable", not usable)
             self._refresh_widget_style(widgets["card"])
             busy = widgets["progress"].isVisible()
+            queued = ("tts", spec.key) in self._model_download_queue
+            if queued:
+                widgets["status"].setText(t("Kuyrukta"))
+                widgets["status"].set_tone("info")
+                if "cancel" in widgets:
+                    widgets["cancel"].setVisible(True)
+            elif not busy and "cancel" in widgets:
+                widgets["cancel"].setVisible(False)
             widgets["action"].setEnabled(
-                usable and state.download_available and not state.installed and not busy
+                usable and state.download_available and not state.installed and not busy and not queued
             )
-            widgets["remove"].setEnabled((state.installed or state.partial or bool(state.linked_path)) and not spec.bundled and not busy)
+            widgets["remove"].setEnabled(
+                (state.installed or state.partial or bool(state.linked_path)) and not spec.bundled and not busy and not queued
+            )
             if not usable and reason:
                 widgets["note"].setText(t(spec.tagline))
                 if "warn" in widgets:
@@ -2160,6 +2224,7 @@ class MainWindow(QMainWindow):
             sw["card"].setProperty("unavailable", not usable)
             self._refresh_widget_style(sw["card"])
             busy = sw["progress"].isVisible() if "progress" in sw else False
+            queued = ("stt", spec.key) in self._model_download_queue
             if not usable:
                 sw["status"].setText(t("CUDA gerekir"))
                 sw["status"].set_tone("warning")
@@ -2167,7 +2232,10 @@ class MainWindow(QMainWindow):
                 sw["warn"].setVisible(True)
             else:
                 sw["warn"].setVisible(False)
-                if state.installed:
+                if queued:
+                    sw["status"].setText(t("Kuyrukta"))
+                    sw["status"].set_tone("info")
+                elif state.installed:
                     sw["status"].setText(state.status_text())
                     sw["status"].set_tone("success")
                 elif spec.gated:
@@ -2190,12 +2258,16 @@ class MainWindow(QMainWindow):
                 b_lbl.setText(f"{prefix}{t(raw_key)}")
             if "install" in sw:
                 sw["install"].setText(t("İndir"))
-                sw["install"].setEnabled(usable and state.download_available and not state.installed and not busy)
+                sw["install"].setEnabled(usable and state.download_available and not state.installed and not busy and not queued)
             if "cancel" in sw:
                 sw["cancel"].setText(t("İptal"))
+                if queued:
+                    sw["cancel"].setVisible(True)
+                elif not busy:
+                    sw["cancel"].setVisible(False)
             if "remove" in sw:
                 sw["remove"].setText(t("Bağlantıyı Kaldır") if state.linked_path else t("Kaldır"))
-                sw["remove"].setEnabled((state.installed or bool(state.linked_path)) and not busy)
+                sw["remove"].setEnabled((state.installed or bool(state.linked_path)) and not busy and not queued)
             sw["action"].setText(t("Seç"))
             sw["action"].setEnabled(usable)
         self._apply_models_filter()
@@ -2252,10 +2324,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, t("Bu motor kullanılamaz"), reason)
             return
         if self._model_worker is not None and self._model_worker.isRunning():
-            QMessageBox.information(
-                self,
-                t("İndirme sürüyor"),
-                t("Önce süren indirmenin bitmesini bekleyin."),
+            item = ("stt", key)
+            if item == self._active_model_download or item in self._model_download_queue:
+                self.status_label.setText(t("{label} zaten indirme kuyruğunda.", label=spec.label))
+                return
+            self._model_download_queue.append(item)
+            widgets["install"].setEnabled(False)
+            if "cancel" in widgets:
+                widgets["cancel"].setVisible(True)
+            widgets["status"].setText(t("Kuyrukta"))
+            widgets["status"].set_tone("info")
+            self.status_label.setText(
+                t("{label} indirme kuyruğuna eklendi (Sıra: {n}).", label=spec.label, n=len(self._model_download_queue))
             )
             return
         extra = (
@@ -2278,6 +2358,13 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self._launch_stt_model_worker(key)
+
+    def _launch_stt_model_worker(self, key: str) -> None:
+        widgets = getattr(self, "_stt_model_cards", {}).get(key)
+        spec = stt_registry.spec(key)
+        if widgets is None:
+            return
         widgets["progress"].setRange(0, 0)
         widgets["progress"].setValue(0)
         widgets["progress"].setVisible(True)
@@ -2296,6 +2383,7 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_stt_model_failed)
         worker.cancelled.connect(self._on_stt_model_cancelled)
         worker.finished.connect(self._on_model_worker_finished)
+        self._active_model_download = ("stt", key)
         self._model_worker = worker
         worker.start()
 
@@ -2323,6 +2411,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(text)
 
     def _on_stt_model_installed(self, key: str, _detail: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
         if "progress" in widgets:
@@ -2332,8 +2421,11 @@ class MainWindow(QMainWindow):
             widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("{label} kuruldu.", label=stt_registry.spec(key).label))
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def _on_stt_model_failed(self, key: str, message: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
         if "progress" in widgets:
@@ -2343,8 +2435,11 @@ class MainWindow(QMainWindow):
         self._refresh_models_page()
         self.status_label.setText(t("İndirme tamamlanamadı."))
         self._show_error(t("İndirme hatası"), message)
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def _on_stt_model_cancelled(self, key: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = getattr(self, "_stt_model_cards", {}).get(key, {})
         if "progress" in widgets:
@@ -2353,17 +2448,75 @@ class MainWindow(QMainWindow):
             widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def on_scan_local_models(self) -> None:
         from app.dialogs import ModelScanDialog
 
         dialog = ModelScanDialog(self)
         if dialog.exec() and dialog.linked_count > 0:
+            self.settings = load_settings()
             self._refresh_models_page()
             self._populate_stt_engine_combo()
             self.status_label.setText(
                 t("{n} yerel model bağlandı.", n=dialog.linked_count)
             )
+
+    def _maybe_start_initial_model_scan(self) -> None:
+        """Silently discover and link existing local models once on first startup."""
+        if self._close_requested or not self.isVisible():
+            return
+        if self.settings.get("initial_model_scan_done", False):
+            return
+        if self._auto_scan_worker is not None and self._auto_scan_worker.isRunning():
+            return
+        from app import model_scanner
+        from app.workers import ModelScanWorker
+
+        roots = model_scanner.priority_search_roots()
+        if not roots:
+            self._set_option("initial_model_scan_done", True)
+            return
+        worker = ModelScanWorker(roots, max_depth=8, parent=self)
+        worker.finished_ok.connect(self._on_initial_model_scan_done)
+        worker.failed.connect(lambda _err: self._set_option("initial_model_scan_done", True))
+        worker.finished.connect(self._on_auto_scan_worker_finished)
+        self._auto_scan_worker = worker
+        worker.start()
+
+    def _on_initial_model_scan_done(self, results: list) -> None:
+        from app import model_manager
+
+        linked = 0
+        for entry in results or ():
+            try:
+                if entry.already_linked:
+                    continue
+                if model_manager.is_linked(entry.category, entry.engine_key):
+                    continue
+                if entry.category == "stt" and model_manager.stt_state_for(entry.engine_key).installed:
+                    continue
+                if entry.category == "tts" and model_manager.state_for(entry.engine_key).installed:
+                    continue
+                model_manager.link_local_model(entry.category, entry.engine_key, entry.path)
+                linked += 1
+            except Exception:
+                log.debug("Arka plan model bağlama atlandı: %s", getattr(entry, "path", "?"), exc_info=True)
+        self._set_option("initial_model_scan_done", True)
+        if linked > 0:
+            self._refresh_models_page()
+            self._populate_stt_engine_combo()
+            self.status_label.setText(
+                t("Arka planda {n} yerel model bulundu ve bağlandı.", n=linked)
+            )
+
+    def _on_auto_scan_worker_finished(self) -> None:
+        worker = self.sender()
+        if self._auto_scan_worker is worker:
+            self._auto_scan_worker = None
+        if worker is not None:
+            worker.deleteLater()
 
     def _on_stt_model_remove(self, key: str) -> None:
         from app import model_manager
@@ -2489,15 +2642,17 @@ class MainWindow(QMainWindow):
 
     def _apply_stt_engine_ui_state(self, key: str) -> None:
         spec = stt_registry.spec(key)
-        if hasattr(self, "stt_timestamps_cb"):
-            self.stt_timestamps_cb.blockSignals(True)
-            if spec.timestamps:
-                self.stt_timestamps_cb.setEnabled(True)
-                self.stt_timestamps_cb.setChecked(bool(self._stt_timestamps_pref))
-            else:
-                self.stt_timestamps_cb.setChecked(False)
-                self.stt_timestamps_cb.setEnabled(False)
-            self.stt_timestamps_cb.blockSignals(False)
+        for attr in ("stt_timestamps_cb", "stt_live_timestamps_cb"):
+            cb = getattr(self, attr, None)
+            if cb is not None:
+                cb.blockSignals(True)
+                if spec.timestamps:
+                    cb.setEnabled(True)
+                    cb.setChecked(bool(self._stt_timestamps_pref))
+                else:
+                    cb.setChecked(False)
+                    cb.setEnabled(False)
+                cb.blockSignals(False)
         if hasattr(self, "stt_timestamps_note"):
             if spec.timestamps:
                 self.stt_timestamps_note.setText(
@@ -2583,7 +2738,19 @@ class MainWindow(QMainWindow):
         lang = self.stt_live_lang_combo.currentData() if hasattr(self, "stt_live_lang_combo") else "auto"
         use_ts = bool(spec.timestamps and self._stt_timestamps_pref)
         self.btn_transcribe.set_busy(True, t("Çevriliyor"))
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(0)
         self.status_label.setText(t("{label} ile yazıya çevriliyor…", label=spec.label))
+
+        if self._stt_dialog is not None:
+            old_dlg = self._stt_dialog
+            self._stt_dialog = None
+            old_dlg.close()
+            old_dlg.deleteLater()
+        self._stt_dialog = TranscribeDialog(spec.label, Path(self._stt_audio_path).name, self)
+        self._stt_dialog.cancel_requested.connect(self.on_cancel_transcribe)
+        self._stt_dialog.show()
+
         worker = TranscribeWorker(
             self._stt_engine_name,
             self._stt_audio_path,
@@ -2592,12 +2759,39 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self._stt_worker = worker
-        worker.status.connect(self.status_label.setText)
+        worker.status.connect(self._on_stt_status)
+        worker.progress.connect(self._on_stt_progress)
         worker.finished_ok.connect(self._on_stt_done)
+        worker.cancelled.connect(self._on_stt_cancelled)
         worker.failed.connect(self._on_stt_failed)
         worker.finished.connect(self._on_stt_worker_finished)
         worker.start()
         return True
+
+    def on_cancel_transcribe(self) -> None:
+        if self._stt_worker and self._stt_worker.isRunning():
+            self._stt_worker.request_cancel()
+            self.status_label.setText(t("Dönüştürme durduruluyor…"))
+
+    def _on_stt_status(self, message: str) -> None:
+        self.status_label.setText(message)
+        if self._stt_dialog:
+            self._stt_dialog.add_status(message)
+
+    def _on_stt_progress(self, percent: int, stage: str, detail: str) -> None:
+        pct = max(0, min(100, int(percent)))
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(pct * 10)
+        text = f"{stage} — %{pct}" + (f" ({detail})" if detail else "")
+        self.status_label.setText(text)
+        if self._stt_dialog:
+            self._stt_dialog.update_progress(pct, stage, detail)
+
+    def _on_stt_cancelled(self, message: str) -> None:
+        self._reset_progress()
+        self.status_label.setText(message)
+        if self._stt_dialog:
+            self._stt_dialog.finish_error(message, cancelled=True)
 
     def _on_stt_done(self, result) -> None:
         from datetime import datetime
@@ -2624,10 +2818,17 @@ class MainWindow(QMainWindow):
         self.history = self.history[-100:]
         save_history(self.history)
         self._refresh_history_list()
-        self.status_label.setText(t("Sesten yazıya dönüştürme tamamlandı."))
+        self._reset_progress()
+        done_msg = t("Sesten yazıya dönüştürme tamamlandı.")
+        self.status_label.setText(done_msg)
+        if self._stt_dialog:
+            self._stt_dialog.finish_ok(done_msg)
 
     def _on_stt_failed(self, message: str) -> None:
+        self._reset_progress()
         self.status_label.setText(t("Dönüştürme tamamlanamadı."))
+        if self._stt_dialog:
+            self._stt_dialog.finish_error(message, cancelled=False)
         self._show_error(t("STT hatası"), message)
 
     def _on_stt_worker_finished(self) -> None:
@@ -2708,9 +2909,18 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, t("Bu motor kullanılamaz"), reason)
             return
         if self._model_worker is not None and self._model_worker.isRunning():
-            QMessageBox.information(
-                self, t("İndirme sürüyor"),
-                t("Önce süren indirmenin bitmesini bekleyin."),
+            item = ("tts", engine)
+            if item == self._active_model_download or item in self._model_download_queue:
+                self.status_label.setText(t("{label} zaten indirme kuyruğunda.", label=spec.label))
+                return
+            self._model_download_queue.append(item)
+            widgets["action"].setEnabled(False)
+            if "cancel" in widgets:
+                widgets["cancel"].setVisible(True)
+            widgets["status"].setText(t("Kuyrukta"))
+            widgets["status"].set_tone("info")
+            self.status_label.setText(
+                t("{label} indirme kuyruğuna eklendi (Sıra: {n}).", label=spec.label, n=len(self._model_download_queue))
             )
             return
         answer = QMessageBox.question(
@@ -2723,6 +2933,16 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Yes,
         )
         if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._launch_tts_model_worker(engine)
+
+    def _launch_tts_model_worker(self, engine: str) -> None:
+        from app import engines as engine_registry
+        from app.workers import ModelInstallWorker
+
+        widgets = self._model_cards.get(engine)
+        spec = engine_registry.spec(engine)
+        if widgets is None:
             return
         widgets["progress"].setRange(0, 0)
         widgets["progress"].setValue(0)
@@ -2742,8 +2962,30 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_model_failed)
         worker.cancelled.connect(self._on_model_cancelled)
         worker.finished.connect(self._on_model_worker_finished)
+        self._active_model_download = ("tts", engine)
         self._model_worker = worker
         worker.start()
+
+    def _start_next_queued_model_download(self) -> None:
+        if not self._model_download_queue:
+            return
+        if self._model_worker is not None and self._model_worker.isRunning():
+            return
+        kind, key = self._model_download_queue.pop(0)
+        if kind == "stt":
+            self._launch_stt_model_worker(key)
+        else:
+            self._launch_tts_model_worker(key)
+
+    def _on_cancel_card_download(self, kind: str, key: str) -> None:
+        item = (kind, key)
+        if item in self._model_download_queue:
+            self._model_download_queue.remove(item)
+            self._refresh_models_page()
+            self.status_label.setText(t("Kuyruktan kaldırıldı."))
+            return
+        if item == self._active_model_download:
+            self.on_cancel_model_install()
 
     def _on_model_progress(self, done, total, speed: float, remaining: float) -> None:
         if not hasattr(self, "_model_cards"):
@@ -2773,6 +3015,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText(text)
 
     def _on_model_installed(self, engine: str, detail: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = self._model_cards.get(engine, {})
         if widgets:
@@ -2784,8 +3027,11 @@ class MainWindow(QMainWindow):
         from app import engines as engine_registry
 
         self.status_label.setText(t("{label} kuruldu.", label=engine_registry.spec(engine).label))
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def _on_model_failed(self, engine: str, message: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = self._model_cards.get(engine, {})
         if widgets:
@@ -2795,8 +3041,11 @@ class MainWindow(QMainWindow):
         self._refresh_models_page()
         self.status_label.setText(t("İndirme tamamlanamadı."))
         self._show_error(t("İndirme hatası"), message)
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def _on_model_cancelled(self, engine: str) -> None:
+        self._active_model_download = None
         self.btn_model_cancel.setVisible(False)
         widgets = self._model_cards.get(engine, {})
         if widgets:
@@ -2805,6 +3054,8 @@ class MainWindow(QMainWindow):
                 widgets["cancel"].setVisible(False)
         self._refresh_models_page()
         self.status_label.setText(t("İndirme durduruldu; kaldığı yerden devam eder."))
+        if self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def _on_model_worker_finished(self) -> None:
         # The result signal arrives before run() returns. Release the QThread only after finished;
@@ -2812,9 +3063,12 @@ class MainWindow(QMainWindow):
         worker = self.sender()
         if self._model_worker is worker:
             self._model_worker = None
+            self._active_model_download = None
         if worker is not None:
             worker.deleteLater()
         self._on_background_worker_finished()
+        if self._model_worker is None and self._model_download_queue:
+            QTimer.singleShot(0, self._start_next_queued_model_download)
 
     def on_cancel_model_install(self) -> None:
         if self._model_worker is not None and self._model_worker.isRunning():
@@ -2930,7 +3184,6 @@ class MainWindow(QMainWindow):
         self.btn_open_output_dir.clicked.connect(self.on_open_output_dir)
         self.btn_reset_output_dir.clicked.connect(self.on_reset_output_dir)
         self.btn_apply_preset.clicked.connect(self.on_apply_preset)
-        self.btn_system_info.clicked.connect(self.on_show_system_info)
         self.btn_restore_history.clicked.connect(self.on_restore_history_text)
         self.btn_regenerate_history.clicked.connect(self.on_regenerate_from_history)
         self.btn_play_history.clicked.connect(self.on_play_history)
@@ -3356,13 +3609,25 @@ class MainWindow(QMainWindow):
             audio_player.stop()
             event.accept()
             return
-        workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker, self._stt_worker]
+        workers = [
+            self._loader,
+            self._synth_worker,
+            self._compress_worker,
+            self._model_worker,
+            self._stt_worker,
+            *self._retiring_workers,
+        ]
         running = any(worker and worker.isRunning() for worker in workers)
         if self._update_worker is not None and self._update_worker.isRunning() \
                 and not self._close_requested:
             # Never leave a download/write half-done; cancel when the user closes.
             self._update_worker.request_cancel()
             self._update_worker.wait(5000)
+        if getattr(self, "_auto_scan_timer", None) is not None:
+            self._auto_scan_timer.stop()
+        if getattr(self, "_auto_scan_worker", None) is not None and self._auto_scan_worker.isRunning():
+            self._auto_scan_worker.request_cancel()
+            self._auto_scan_worker.wait(2000)
         if running and not self._close_requested:
             reply = QMessageBox.question(
                 self,
@@ -3396,15 +3661,46 @@ class MainWindow(QMainWindow):
     def _save_before_close(self):
         if self._settings_saved_on_close:
             return
-        settings = self._current_ui_settings()
-        settings["production_count"] = self.production_count
-        save_settings(settings)
+        disk = load_settings()
+        merged = dict(disk if isinstance(disk, dict) else {})
+        merged.update(self.settings or {})
+        if isinstance(disk, dict) and "custom_model_paths" in disk:
+            merged["custom_model_paths"] = disk["custom_model_paths"]
+        merged.update(self._current_ui_settings())
+        merged["production_count"] = self.production_count
+        self.settings = merged
+        save_settings(merged)
         save_history(self.history)
         self._settings_saved_on_close = True
 
+    def _retire_synth_worker(self) -> None:
+        worker = self._synth_worker
+        self._synth_worker = None
+        if worker is None:
+            return
+        if worker.isRunning():
+            self._retiring_workers.append(worker)
+        else:
+            worker.deleteLater()
+
+    def _on_synth_worker_finished(self, worker: QThread) -> None:
+        if worker in self._retiring_workers:
+            self._retiring_workers.remove(worker)
+        if self._synth_worker is worker:
+            self._synth_worker = None
+        worker.deleteLater()
+        self._on_background_worker_finished()
+
     def _on_background_worker_finished(self):
         if self._close_requested:
-            workers = [self._loader, self._synth_worker, self._compress_worker, self._model_worker, self._stt_worker]
+            workers = [
+                self._loader,
+                self._synth_worker,
+                self._compress_worker,
+                self._model_worker,
+                self._stt_worker,
+                *self._retiring_workers,
+            ]
             if not any(worker and worker.isRunning() for worker in workers):
                 self._close_finalized = True
                 self.close()
@@ -3522,6 +3818,11 @@ class MainWindow(QMainWindow):
         }
         self._refresh_format_tiles()
         self._refresh_quality_options()
+        self._auto_play_after_synth = bool(settings.get("auto_play_after_synth", False))
+        if hasattr(self, "_auto_play_cb"):
+            self._auto_play_cb.blockSignals(True)
+            self._auto_play_cb.setChecked(self._auto_play_after_synth)
+            self._auto_play_cb.blockSignals(False)
         theme = settings.get("theme", "dark")
         theme_index = self.theme_combo.findData(theme)
         if theme_index >= 0:
@@ -3598,7 +3899,11 @@ class MainWindow(QMainWindow):
     def _save_current_settings(self):
         if not hasattr(self, "language_combo"):
             return
-        merged = dict(self.settings or {})
+        disk = load_settings()
+        merged = dict(disk if isinstance(disk, dict) else {})
+        merged.update(self.settings or {})
+        if isinstance(disk, dict) and "custom_model_paths" in disk:
+            merged["custom_model_paths"] = disk["custom_model_paths"]
         merged.update(self._current_ui_settings())
         self.settings = merged
         save_settings(merged)
@@ -3624,7 +3929,11 @@ class MainWindow(QMainWindow):
 
     def _set_option(self, key: str, value) -> None:
         """Tek bir ayarı kaydet (ortak masaüstü seçenekleri için)."""
-        settings = dict(self.settings)
+        disk = load_settings()
+        settings = dict(disk if isinstance(disk, dict) else {})
+        settings.update(self.settings or {})
+        if isinstance(disk, dict) and "custom_model_paths" in disk:
+            settings["custom_model_paths"] = disk["custom_model_paths"]
         settings[key] = value
         save_settings(settings)
         self.settings = settings
@@ -3765,6 +4074,10 @@ class MainWindow(QMainWindow):
             return False
         return option.should_minimize(tray_available=tray_available)
 
+    def _on_auto_play_toggled(self, checked: bool) -> None:
+        self._auto_play_after_synth = bool(checked)
+        self._save_current_settings()
+
     def _current_ui_settings(self) -> dict:
         return {
             "engine": self.engine_combo.currentData() if hasattr(self, "engine_combo") else DEFAULT_ENGINE,
@@ -3783,6 +4096,7 @@ class MainWindow(QMainWindow):
             "output_format": getattr(self, "_output_format", DEFAULT_OUTPUT_FORMAT),
             "mp3_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_MP3, DEFAULT_MP3_BITRATE),
             "opus_bitrate": (getattr(self, "_quality_by_format", None) or {}).get(OUTPUT_FORMAT_OPUS, DEFAULT_OPUS_BITRATE),
+            "auto_play_after_synth": bool(getattr(self, "_auto_play_after_synth", False)),
             "theme": self.theme_combo.currentData() if hasattr(self, "theme_combo") else "dark",
             "ui_language": ui_language(),
             "stt_engine": self._stt_engine_name,
@@ -3945,21 +4259,58 @@ class MainWindow(QMainWindow):
             return
         QMessageBox.warning(self, t("Dosya bulunamadı"), t("Bu geçmiş kaydının ses dosyası artık bulunamıyor."))
 
-    def _refresh_system_labels(self):
+    def _refresh_system_labels(self, force: bool = False):
         if not hasattr(self, "device_label"):
             return
         if self.engine:
+            engine_text = (
+                f"{self.engine.display_name} • {type(self.engine.engine).__name__} ({self.engine.device_name})"
+            )
             self.device_label.setText(
                 t("Cihaz: {dev} • Motor: {eng}", dev=self.engine.device_name, eng=self.engine.display_name)
             )
         else:
+            engine_text = t("Hazırlanıyor")
             self.device_label.setText(t("Cihaz: hazırlanıyor"))
+        from app import engines as engine_registry
         from app import hardware
 
-        profile = hardware.detect()
+        profile = hardware.detect(force=force)
         self.gpu_label.setText(t("GPU: {label}", label=profile.gpu_label))
         if not profile.cuda:
             self.gpu_label.setText(t("GPU: {label} • Ses üretimi: CPU (CUDA yok)", label=profile.gpu_label))
+
+        vals = getattr(self, "_sys_info_values", None)
+        if vals:
+            vals["engine"].setText(engine_text)
+            vals["gpu"].setText(profile.gpu_label)
+            vals["cuda"].setText(t("hazır") if profile.cuda else t("yok"))
+            vals["vram"].setText(f"{profile.vram_gb:g} GB" if profile.vram_gb else "—")
+            vals["ram"].setText(f"{profile.ram_gb:g} GB" if profile.ram_gb else "—")
+            vals["cpu"].setText(
+                t("{threads} iş parçacığı", threads=profile.cpu_threads) if profile.cpu_threads else "—"
+            )
+            vals["disk"].setText(f"{profile.disk_free_gb:g} GB" if profile.disk_free_gb else "—")
+            vals["ffmpeg"].setText(t("Var") if self._has_ffmpeg() else t("Yok"))
+
+        eng_lbl = getattr(self, "_sys_engines_label", None)
+        if eng_lbl is not None:
+            html_lines: list[str] = []
+            for spec in engine_registry.ordered():
+                ok, reason = engine_registry.availability(
+                    spec, cuda=profile.cuda, disk_free_gb=profile.disk_free_gb
+                )
+                if spec.bundled:
+                    state = t("kurulu (paketle gelir)")
+                elif ok:
+                    state = t("indirilebilir — {size}", size=spec.size_label())
+                else:
+                    state = t("kullanılamaz")
+                line = f"<b>{spec.label}</b>: {state}"
+                if not ok and reason:
+                    line += f"<br><span style='opacity:0.75'>{reason}</span>"
+                html_lines.append(line)
+            eng_lbl.setText("<br><br>".join(html_lines))
 
     def on_show_system_info(self):
         from app import engines as engine_registry
@@ -4020,11 +4371,14 @@ class MainWindow(QMainWindow):
             info = sf.info(path)
             duration = float(info.duration)
         except Exception:
+            duration = 0.0
             try:
-                from pydub import AudioSegment
+                from app import media_tools
 
-                duration = len(AudioSegment.from_file(path)) / 1000.0
+                duration = float(media_tools.probe_duration(path))
             except Exception:
+                duration = 0.0
+            if duration <= 0.0:
                 return t("Ses süresi okunamadı."), None
 
         if duration < 3:
@@ -4130,6 +4484,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, t("Uyarı"), t("Motor henüz hazır değil."))
             return
         self._queue_running = True
+        self._queue_total = len(self._queue)
+        self._queue_completed = 0
         self.status_label.setText(t("Kuyruk başlatıldı. {n} metin işlenecek.", n=len(self._queue)))
         self._process_next_queue_item()
 
@@ -4509,6 +4865,38 @@ class MainWindow(QMainWindow):
         }
         self._refresh_format_tiles()
         self._refresh_quality_options()
+        self._auto_play_after_synth = False
+        if hasattr(self, "_auto_play_cb"):
+            self._auto_play_cb.blockSignals(True)
+            self._auto_play_cb.setChecked(False)
+            self._auto_play_cb.blockSignals(False)
+        tray_option = getattr(self, "_tray_option", None)
+        if tray_option is not None:
+            tray_option.set_enabled(False)
+        if hasattr(self, "_tray_cb"):
+            self._tray_cb.blockSignals(True)
+            self._tray_cb.setChecked(False)
+            self._tray_cb.blockSignals(False)
+        controller = getattr(self, "_autostart_controller", None)
+        if controller is not None and controller.is_enabled():
+            controller.set_enabled(False)
+        if hasattr(self, "_autostart_cb"):
+            self._autostart_cb.blockSignals(True)
+            self._autostart_cb.setChecked(False)
+            self._autostart_cb.blockSignals(False)
+        if hasattr(self, "voice_design_edit"):
+            self.voice_design_edit.clear()
+        self.compress_output_dir = None
+        if hasattr(self, "compress_output_label"):
+            self.compress_output_label.setText(t("(boş = orijinal dosyanın yanına kaydet)"))
+            mark_muted(self.compress_output_label)
+            self._refresh_widget_style(self.compress_output_label)
+        self._stt_engine_name = stt_registry.DEFAULT_STT_ENGINE
+        self._stt_timestamps_pref = True
+        if hasattr(self, "_sync_stt_combos"):
+            self._sync_stt_combos(self._stt_engine_name)
+        if hasattr(self, "_apply_stt_engine_ui_state"):
+            self._apply_stt_engine_ui_state(self._stt_engine_name)
         # Tema
         theme_idx = self.theme_combo.findData("dark")
         if theme_idx >= 0:
@@ -4866,41 +5254,57 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, t("Uyarı"), t("Metin boş."))
             return False
 
-        # Item 3: Multi-part production warning
+        # Item 3: Multi-part production warning (skip modals during unattended queue runs)
         parts = len(chunks)
-        if parts > CONFIRM_CHUNK_COUNT:
-            reply = QMessageBox.question(
-                self,
-                t("Çok parçalı üretim"),
-                t("{parts} parça üretilecek. Bu uzun sürer.\nDevam edilsin mi?", parts=parts),
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                return False
+        if not self._queue_running:
+            if parts > CONFIRM_CHUNK_COUNT:
+                reply = QMessageBox.question(
+                    self,
+                    t("Çok parçalı üretim"),
+                    t("{parts} parça üretilecek. Bu uzun sürer.\nDevam edilsin mi?", parts=parts),
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return False
+            elif parts > WARN_CHUNK_COUNT:
+                QMessageBox.warning(
+                    self,
+                    t("Parçalı üretim"),
+                    t("Metin {parts} parçaya bölündü. Üretim uzun sürebilir.", parts=parts),
+                )
         elif parts > WARN_CHUNK_COUNT:
-            QMessageBox.warning(
-                self,
-                t("Parçalı üretim"),
-                t("Metin {parts} parçaya bölündü. Üretim uzun sürebilir.", parts=parts),
-            )
+            log.info("Kuyruk öğesi %d parçaya bölündü.", parts)
 
         self._synth_cancel_requested = False
         self._set_busy(True, t("Üretiliyor... 0/{n}", n=len(chunks)))
         self.progress.setRange(0, len(chunks) * 1000)
         self.progress.setValue(0)
 
-        self._synth_dialog = SynthesisDialog(len(chunks), self)
-        self._synth_dialog.show()
+        if self._queue_running and self._synth_dialog is not None and self._synth_dialog.isVisible():
+            self._synth_dialog.reset_for_next_item(
+                len(chunks),
+                self._queue_completed + 1,
+                max(self._queue_total, self._queue_completed + len(self._queue)),
+            )
+        else:
+            if self._synth_dialog is not None:
+                old_dlg = self._synth_dialog
+                self._synth_dialog = None
+                old_dlg.close()
+                old_dlg.deleteLater()
+            self._synth_dialog = SynthesisDialog(len(chunks), self)
+            self._synth_dialog.cancel_requested.connect(self.on_cancel_synthesis)
+            self._synth_dialog.show()
 
-        self._synth_worker = SynthWorker(self.engine, chunks, self._current_synthesis_settings())
-        self._synth_dialog.cancel_requested.connect(self.on_cancel_synthesis)
-        self._synth_worker.chunk_started.connect(self._on_synth_chunk_started)
-        self._synth_worker.sampling_progress.connect(self._on_synth_sampling_progress)
-        self._synth_worker.chunk_done.connect(self._on_synth_chunk_done)
-        self._synth_worker.finished_ok.connect(self._on_synth_done)
-        self._synth_worker.cancelled.connect(self._on_synth_cancelled)
-        self._synth_worker.failed.connect(self._on_synth_failed)
-        self._synth_worker.finished.connect(self._on_background_worker_finished)
-        self._synth_worker.start()
+        worker = SynthWorker(self.engine, chunks, self._current_synthesis_settings(), parent=self)
+        self._synth_worker = worker
+        worker.chunk_started.connect(self._on_synth_chunk_started)
+        worker.sampling_progress.connect(self._on_synth_sampling_progress)
+        worker.chunk_done.connect(self._on_synth_chunk_done)
+        worker.finished_ok.connect(self._on_synth_done)
+        worker.cancelled.connect(self._on_synth_cancelled)
+        worker.failed.connect(self._on_synth_failed)
+        worker.finished.connect(lambda w=worker: self._on_synth_worker_finished(w))
+        worker.start()
         return True
 
     def on_cancel_synthesis(self):
@@ -4956,7 +5360,7 @@ class MainWindow(QMainWindow):
         if self._synth_cancel_requested:
             self._on_synth_cancelled(t("Üretim kullanıcı tarafından durduruldu."))
             return
-        self._synth_worker = None
+        self._retire_synth_worker()
         wav = trim_leading_silence(wav, sr)
         self.last_wav = wav
         self.last_sr = sr
@@ -4987,18 +5391,40 @@ class MainWindow(QMainWindow):
             self.playback_hint.setText(t("Ses hazır; otomatik kayıt tamamlanamadı: {err}", err=save_error))
         else:
             self.playback_hint.setText(t("Ses hazır • {dur} • {sr} Hz", dur=duration_text, sr=sr))
-        if self._synth_dialog:
-            self._synth_dialog.finish_ok(message)
-        audio_player.play_tensor(wav, sr)
 
-        # Queue: drop the finished entry from the list, start the next one
+        # Auto-play is opt-in and always suppressed during batch queue production
+        if getattr(self, "_auto_play_after_synth", False) and not self._queue_running:
+            audio_player.play_tensor(wav, sr)
+
+        # Queue: drop the finished entry from the list, free RAM, start the next one
         if self._queue_running and self._queue:
             self._queue.pop(0)
+            self._queue_completed += 1
             self._refresh_queue_list()
-            self._process_next_queue_item()
+            if self._queue:
+                # Release large audio buffer between batch items to keep peak RAM bounded
+                self.last_wav = None
+                gc.collect()
+                torch_mod = sys.modules.get("torch")
+                if torch_mod is not None:
+                    try:
+                        if torch_mod.cuda.is_available():
+                            torch_mod.cuda.empty_cache()
+                    except Exception:
+                        pass
+                QTimer.singleShot(0, self._process_next_queue_item)
+            else:
+                self._queue_running = False
+                done_msg = t("Kuyruk tamamlandı ({n} üretim).", n=self._queue_completed)
+                self.status_label.setText(done_msg)
+                if self._synth_dialog:
+                    self._synth_dialog.finish_ok(done_msg)
+        else:
+            if self._synth_dialog:
+                self._synth_dialog.finish_ok(message)
 
     def _on_synth_cancelled(self, msg: str):
-        self._synth_worker = None
+        self._retire_synth_worker()
         self._synth_cancel_requested = False
         self._reset_progress()
         self._set_busy(False, msg)
@@ -5013,7 +5439,7 @@ class MainWindow(QMainWindow):
         if self._synth_cancel_requested:
             self._on_synth_cancelled(t("Üretim kullanıcı tarafından durduruldu."))
             return
-        self._synth_worker = None
+        self._retire_synth_worker()
         self._reset_progress()
         self._set_busy(False, t("Sentez başarısız."))
         if self._synth_dialog:
@@ -5053,14 +5479,59 @@ class MainWindow(QMainWindow):
             return str(fallback)
 
     def _export_compressed(self, wav, sr, file_path: Path, fmt: str, bitrate: str) -> None:
-        """pydub + ffmpeg ile mp3/opus yaz (otomatik ve elle kaydın ortak yolu)."""
-        from pydub import AudioSegment
-
-        data_np = np.clip(_as_mono(wav), -1.0, 1.0)
-        data = (data_np * 32767).astype(np.int16).tobytes()
-        segment = AudioSegment(data=data, sample_width=2, frame_rate=sr, channels=1)
-        segment.export(str(file_path), format="mp3" if fmt == OUTPUT_FORMAT_MP3 else "opus",
-                       bitrate=bitrate)
+        """Stream float32 mono audio directly to ffmpeg (no pydub, no CMD popup)."""
+        ffmpeg = audio_compressor._ffmpeg_path()
+        sr_int = max(1, int(sr))
+        codec_args = (
+            ["-c:a", "libmp3lame", "-b:a", bitrate]
+            if fmt == OUTPUT_FORMAT_MP3
+            else ["-c:a", "libopus", "-b:a", bitrate, "-vbr", "on"]
+        )
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-nostdin",
+            "-v", "error",
+            "-f", "f32le",
+            "-ar", str(sr_int),
+            "-ac", "1",
+            "-i", "pipe:0",
+            *codec_args,
+            str(file_path),
+        ]
+        mono = _as_mono(wav)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=audio_compressor._no_window_flags(),
+        )
+        chunk_samples = sr_int  # 1-second chunks to keep peak RAM minimal
+        try:
+            assert proc.stdin is not None
+            for start in range(0, mono.size, chunk_samples):
+                piece = np.clip(mono[start:start + chunk_samples], -1.0, 1.0).astype("<f4", copy=False)
+                proc.stdin.write(piece.tobytes())
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                if proc.stdin and not proc.stdin.closed:
+                    proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            stderr_bytes = proc.stderr.read() if proc.stderr else b""
+            proc.wait(timeout=600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise RuntimeError("FFmpeg zaman aşımı (600 sn).") from None
+        if proc.returncode != 0:
+            err = stderr_bytes.decode("utf-8", errors="replace").strip()
+            tail = err.splitlines()[-1] if err else f"exit code {proc.returncode}"
+            raise RuntimeError(f"FFmpeg hatası ({fmt}): {tail}")
 
     def on_play(self):
         if self.last_wav is not None and self.last_sr is not None:

@@ -225,7 +225,7 @@ class SherpaSttEngine:
         if self._status_callback:
             self._status_callback(message)
 
-    def _build_recognizer(self, language: str | None = None):
+    def _build_recognizer(self, language: str | None = None, provider: str = "cpu"):
         import sherpa_onnx  # type: ignore
 
         root = self.weights_dir
@@ -258,7 +258,7 @@ class SherpaSttEngine:
                 sample_rate=SAMPLE_RATE,
                 feature_dim=128,
                 decoding_method="greedy_search",
-                provider="cpu",
+                provider=provider,
                 model_type="nemo_transducer",
             )
 
@@ -285,7 +285,7 @@ class SherpaSttEngine:
                 use_punct=True,
                 use_itn=True,
                 decoding_method="greedy_search",
-                provider="cpu",
+                provider=provider,
             )
 
         # qwen3_asr
@@ -318,13 +318,27 @@ class SherpaSttEngine:
             sample_rate=SAMPLE_RATE,
             feature_dim=128,
             decoding_method="greedy_search",
-            provider="cpu",
+            provider=provider,
         )
 
     def load(self, *, language: str | None = None) -> SherpaSttEngine:
-        self._status(f"{self.engine_key} (ONNX CPU) yükleniyor…")
-        self._recognizer = self._build_recognizer(language=language)
-        return self
+        from app import hardware
+
+        providers = hardware.preferred_sherpa_providers()
+        last_exc: Exception | None = None
+        for provider in providers:
+            try:
+                self._status(f"{self.engine_key} ({provider.upper()}) yükleniyor…")
+                self._recognizer = self._build_recognizer(language=language, provider=provider)
+                self.active_provider = provider
+                self._status(f"{self.engine_key} hazır ({provider.upper()}).")
+                return self
+            except Exception as exc:
+                last_exc = exc
+                log.warning("Sherpa STT %s (%s) başlatılamadı: %s", self.engine_key, provider, exc)
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError(f"{self.engine_key} yüklenemedi.")
 
     def _decode_chunk(self, samples: np.ndarray, *, language: str | None = None):
         stream = self._recognizer.create_stream()
@@ -343,11 +357,15 @@ class SherpaSttEngine:
         *,
         language: str | None = None,
         timestamps: bool = False,
+        progress_callback=None,
+        should_stop=None,
     ) -> tuple[str, list[tuple[float, float, str]], float]:
         """Transcribe ``audio_path`` and return ``(text, segments, duration_sec)``."""
         if self._recognizer is None:
             self.load(language=language)
 
+        if progress_callback:
+            progress_callback(10, "Ses hazırlanıyor", "16 kHz mono dönüşüm…")
         self._status("Ses dosyası hazırlanıyor…")
         samples = decode_audio_16k_mono(Path(audio_path))
         duration_sec = float(samples.size) / float(SAMPLE_RATE)
@@ -374,10 +392,17 @@ class SherpaSttEngine:
         segments: list[tuple[float, float, str]] = []
 
         for idx, (start_i, end_i) in enumerate(windows, start=1):
+            if should_stop and should_stop():
+                raise RuntimeError("CANCELLED")
+            pct = int(15 + 80 * min(1.0, float(idx - 1) / float(max(1, total_parts))))
             if total_parts > 1:
                 self._status(f"Ses yazıya çevriliyor ({idx}/{total_parts})…")
+                if progress_callback:
+                    progress_callback(pct, "Yazıya çevriliyor", f"Parça {idx}/{total_parts}")
             else:
                 self._status("Ses dosyası yazıya çevriliyor…")
+                if progress_callback:
+                    progress_callback(pct, "Yazıya çevriliyor", f"{duration_sec:.1f} sn")
 
             chunk = samples[start_i:end_i]
             offset_sec = float(start_i) / float(SAMPLE_RATE)
@@ -404,4 +429,6 @@ class SherpaSttEngine:
                         (round(offset_sec, 3), round(offset_sec + chunk_dur, 3), text)
                     )
 
+        if progress_callback:
+            progress_callback(100, "Tamamlandı", "")
         return full_text.strip(), segments, round(duration_sec, 3)

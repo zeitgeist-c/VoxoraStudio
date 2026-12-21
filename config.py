@@ -15,6 +15,7 @@ DEFAULT_CFG_WEIGHT = 0.5
 ENGINE_CHATTERBOX = "chatterbox"
 ENGINE_EMA = "ema"
 ENGINE_VOXCPM2 = "voxcpm2"
+ENGINE_TRENDYOL = "trendyol_tts"
 # Varsayılan, paketle gelen ve her bilgisayarda çalışan motordur; yetkili kaynak
 # ``app.engines.DEFAULT_ENGINE``. Buradaki değer onunla aynı olmalı: arayüz
 # "Ayarları sıfırla"da bu sabiti kullanır, ayrışırsa sıfırlama indirilebilir
@@ -24,6 +25,7 @@ VALID_ENGINES = (
     ENGINE_EMA,
     ENGINE_CHATTERBOX,
     ENGINE_VOXCPM2,
+    ENGINE_TRENDYOL,
 )
 
 # Chunking
@@ -39,7 +41,7 @@ OUTPUT_FORMAT_WAV = "wav"
 OUTPUT_FORMAT_MP3 = "mp3"
 OUTPUT_FORMAT_OPUS = "opus"
 VALID_OUTPUT_FORMATS = (OUTPUT_FORMAT_WAV, OUTPUT_FORMAT_MP3, OUTPUT_FORMAT_OPUS)
-DEFAULT_OUTPUT_FORMAT = OUTPUT_FORMAT_MP3
+DEFAULT_OUTPUT_FORMAT = OUTPUT_FORMAT_OPUS
 DEFAULT_MP3_BITRATE = "320k"
 DEFAULT_OPUS_BITRATE = "64k"
 OUTPUT_FORMAT_EXTENSIONS = {

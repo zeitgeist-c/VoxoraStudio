@@ -27,7 +27,7 @@ from .constants import REFERENCE_SAMPLE_TEXT
 from .theme import application_icon
 from .widgets import ActionButton, PageHeader, SectionCard, StatusPill
 
-__all__ = ["ModelLoadDialog", "VoiceGuideDialog", "SynthesisDialog", "ModelScanDialog"]
+__all__ = ["ModelLoadDialog", "VoiceGuideDialog", "SynthesisDialog", "TranscribeDialog", "ModelScanDialog"]
 
 
 def _dialog_actions(parent: QDialog) -> tuple[QFrame, QHBoxLayout]:
@@ -362,12 +362,50 @@ class SynthesisDialog(QDialog):
     def chunk_done(self, done: int, total: int, seconds: float):
         self.progress.setRange(0, total * 1000)
         self.progress.setValue(done * 1000)
+        pct = int(round((done * 100.0) / max(1, total)))
+        eta_text = ""
+        if done > 0 and done < total and self._seconds > 0:
+            est_total = self._seconds * (float(total) / float(done))
+            rem = max(0, int(round(est_total - self._seconds)))
+            eta_text = t(" • Kalan ~{mm}:{ss}", mm=rem // 60, ss=f"{rem % 60:02d}")
+        elapsed_text = f"{self._seconds // 60:02d}:{self._seconds % 60:02d}"
         self.status_label.setText(
-            t("Parça {done}/{total} tamamlandı ({seconds} sn).",
-              done=done, total=total, seconds=f"{seconds:.1f}"))
+            t(
+                "Parça {done}/{total} tamamlandı (%{pct}) • Geçen: {elapsed}{eta}",
+                done=done,
+                total=total,
+                pct=pct,
+                elapsed=elapsed_text,
+                eta=eta_text,
+            )
+        )
         self.detail.appendPlainText(
             t("Parça {done}/{total} tamamlandı: {seconds} sn",
               done=done, total=total, seconds=f"{seconds:.1f}"))
+
+    def reset_for_next_item(self, total_chunks: int, queue_done: int, queue_total: int):
+        """Reuse the active dialog for the next queue item without stealing focus."""
+        self.total_chunks = max(1, int(total_chunks))
+        self.progress.setRange(0, self.total_chunks * 1000)
+        self.progress.setValue(0)
+        self.title_label.setText(t("Ses üretiliyor... ({seconds} sn)", seconds=self._seconds))
+        self.state_pill.setText(t("Üretiliyor"))
+        self.state_pill.set_tone("info")
+        self.status_label.setText(
+            t(
+                "Kuyruk {done}/{total} • {parts} parça",
+                done=queue_done,
+                total=queue_total,
+                parts=self.total_chunks,
+            )
+        )
+        self.detail.appendPlainText(
+            f"─── " + t("Kuyruk {done}/{total} ({parts} parça)", done=queue_done, total=queue_total, parts=self.total_chunks)
+        )
+        self.cancel_button.setEnabled(True)
+        self.close_button.setEnabled(False)
+        if not self._timer.isActive():
+            self._timer.start(1000)
 
     def finish_ok(self, message: str):
         self._timer.stop()
@@ -390,6 +428,157 @@ class SynthesisDialog(QDialog):
         )
         self.title_label.setText(
             t("Üretim durduruldu") if was_cancelled else t("Üretim başarısız"))
+        self.state_pill.setText(t("Durduruldu") if was_cancelled else t("Hata"))
+        self.state_pill.set_tone("warning" if was_cancelled else "danger")
+        self.status_label.setText(message)
+        self.detail.appendPlainText(message)
+        self.cancel_button.setEnabled(False)
+        self.close_button.setEnabled(True)
+
+
+class TranscribeDialog(QDialog):
+    """Live progress dialog for Speech-to-Text (STT) transcription."""
+
+    cancel_requested = pyqtSignal()
+
+    def __init__(self, engine_label: str, filename: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("transcribeDialog")
+        self.setWindowIcon(application_icon())
+        self.setWindowTitle(t("Sesten yazıya çevriliyor"))
+        self.setModal(False)
+        self.resize(620, 400)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 22, 24, 22)
+        root.setSpacing(18)
+
+        self.state_pill = StatusPill(t("Çevriliyor"), "info", self)
+        self.header = PageHeader(
+            t("Sesten yazıya dönüştürme başladı"),
+            f"{engine_label} • {filename}",
+            self.state_pill,
+            self,
+        )
+        self.header.setProperty("context", "dialog")
+        self.title_label = self.header.title_label
+        self.title_label.setObjectName("dialogTitle")
+        self.header.subtitle_label.setObjectName("dialogSubtitle")
+        root.addWidget(self.header)
+
+        self.body_card = SectionCard(parent=self)
+        self.body_card.setProperty("context", "dialogBody")
+
+        self.status_label = QLabel(t("Hazırlanıyor…"), self.body_card)
+        self.status_label.setObjectName("dialogStatus")
+        self.status_label.setWordWrap(True)
+        self.body_card.content_layout.addWidget(self.status_label)
+
+        self.progress = QProgressBar(self.body_card)
+        self.progress.setObjectName("dialogProgress")
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.body_card.content_layout.addWidget(self.progress)
+
+        self.detail = QPlainTextEdit(self.body_card)
+        self.detail.setObjectName("dialogDetails")
+        self.detail.setReadOnly(True)
+        self.detail.setMaximumBlockCount(300)
+        self.detail.setPlaceholderText(t("Dönüştürme aşamaları burada görünecek."))
+        self.body_card.content_layout.addWidget(self.detail, stretch=1)
+        root.addWidget(self.body_card, stretch=1)
+
+        actions, action_layout = _dialog_actions(self)
+        self.cancel_button = ActionButton(
+            t("Durdur"),
+            actions,
+            variant="destructive",
+            icon_name="stop",
+        )
+        self.cancel_button.setProperty("dialogAction", "cancel")
+        self.cancel_button.clicked.connect(self._request_cancel)
+        self.close_button = ActionButton(
+            t("Kapat"),
+            actions,
+            variant="primary",
+            icon_name="close",
+        )
+        self.close_button.setProperty("dialogAction", "close")
+        self.close_button.setEnabled(False)
+        self.close_button.clicked.connect(self.accept)
+        action_layout.addWidget(self.cancel_button)
+        action_layout.addWidget(self.close_button)
+        root.addWidget(actions)
+
+        self._seconds = 0
+        self._last_percent = 0
+        self._last_stage = ""
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(1000)
+        self.finished.connect(lambda _result: self._timer.stop())
+
+    def _tick(self):
+        self._seconds += 1
+        self.title_label.setText(
+            t("Sesten yazıya çevriliyor... ({seconds} sn)", seconds=self._seconds)
+        )
+
+    def _request_cancel(self):
+        self.cancel_button.setEnabled(False)
+        self.state_pill.setText(t("Durduruluyor"))
+        self.state_pill.set_tone("warning")
+        self.status_label.setText(t("Durdurma isteği alındı…"))
+        self.detail.appendPlainText(t("Durdurma isteği alındı."))
+        self.cancel_requested.emit()
+
+    def add_status(self, message: str):
+        if message:
+            self.status_label.setText(message)
+            self.detail.appendPlainText(message)
+
+    def update_progress(self, percent: int, stage: str, detail: str = ""):
+        pct = max(0, min(100, int(percent)))
+        self._last_percent = pct
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(pct * 10)
+        eta_text = ""
+        if pct >= 5 and pct < 100 and self._seconds > 0:
+            est_total = self._seconds * (100.0 / float(pct))
+            rem = max(0, int(round(est_total - self._seconds)))
+            eta_text = t(" • Kalan ~{mm}:{ss}", mm=rem // 60, ss=f"{rem % 60:02d}")
+        elapsed_text = f"{self._seconds // 60:02d}:{self._seconds % 60:02d}"
+        head = f"{stage} — %{pct} • {elapsed_text}{eta_text}"
+        self.status_label.setText(f"{head} ({detail})" if detail else head)
+        if stage and stage != self._last_stage:
+            self._last_stage = stage
+            self.detail.appendPlainText(f"[{elapsed_text}] {stage}" + (f": {detail}" if detail else ""))
+        elif detail:
+            self.detail.appendPlainText(f"[{elapsed_text}] %{pct} — {detail}")
+
+    def finish_ok(self, message: str):
+        self._timer.stop()
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(1000)
+        self.title_label.setText(t("Metin hazır"))
+        self.state_pill.setText(t("Hazır"))
+        self.state_pill.set_tone("success")
+        self.status_label.setText(message)
+        self.detail.appendPlainText(message)
+        self.cancel_button.setEnabled(False)
+        self.close_button.set_icon_name("check")
+        self.close_button.setEnabled(True)
+        QTimer.singleShot(1100, self.accept)
+
+    def finish_error(self, message: str, cancelled: bool = False):
+        self._timer.stop()
+        lower = message.lower()
+        was_cancelled = cancelled or any(
+            token in lower for token in ("durdur", "stopped", "cancel")
+        )
+        self.title_label.setText(
+            t("Dönüştürme durduruldu") if was_cancelled else t("Dönüştürme başarısız"))
         self.state_pill.setText(t("Durduruldu") if was_cancelled else t("Hata"))
         self.state_pill.set_tone("warning" if was_cancelled else "danger")
         self.status_label.setText(message)

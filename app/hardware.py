@@ -33,6 +33,8 @@ __all__ = [
     "total_ram_gb",
     "free_disk_gb",
     "summary",
+    "preferred_onnx_providers",
+    "preferred_sherpa_providers",
 ]
 
 #: minimum VRAM (GB) for a CUDA engine. The VoxCPM2 card wants ~8 GB;
@@ -312,3 +314,33 @@ def summary(profile: HardwareProfile | None = None) -> str:
     if data.cpu_threads:
         parts.append(f"{data.cpu_threads} iş parçacığı")
     return " • ".join(parts)
+
+
+def preferred_onnx_providers(*, allow_directml: bool = True) -> list[str]:
+    """Return ONNX Runtime execution providers in GPU-first order (CUDA → DirectML → CPU)."""
+    profile = detect()
+    available: list[str] = []
+    try:
+        import onnxruntime as ort
+
+        available = list(ort.get_available_providers())
+    except Exception:
+        return ["CPUExecutionProvider"]
+
+    ordered: list[str] = []
+    if profile.cuda and "CUDAExecutionProvider" in available:
+        ordered.append("CUDAExecutionProvider")
+    if allow_directml and (profile.cuda or profile.other_gpu) and "DmlExecutionProvider" in available:
+        ordered.append("DmlExecutionProvider")
+    ordered.append("CPUExecutionProvider")
+    return ordered
+
+
+def preferred_sherpa_providers() -> list[str]:
+    """Return sherpa-onnx provider names in GPU-first order (cuda → directml → cpu)."""
+    profile = detect()
+    if profile.cuda:
+        return ["cuda", "directml", "cpu"]
+    if profile.other_gpu:
+        return ["directml", "cpu"]
+    return ["cpu"]

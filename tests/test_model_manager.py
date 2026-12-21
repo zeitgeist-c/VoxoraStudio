@@ -401,6 +401,54 @@ class VoxCpmAdapterTests(unittest.TestCase):
         self.assertEqual(calls[2]["gen_kwargs"]["reference_wav_path"], "speaker.wav")
         self.assertEqual(calls[2]["gen_kwargs"]["cfg_value"], 2.0)
 
+    def test_find_pip_python_in_frozen_mode_picks_compatible_python(self):
+        import types
+
+        def fake_run(cmd, **_kwargs):
+            if "-3.11" in cmd:
+                return types.SimpleNamespace(returncode=0, stdout="3.11\n")
+            return types.SimpleNamespace(returncode=1, stdout="")
+
+        with patch("app.model_manager.sys.frozen", True, create=True), \
+             patch("app.model_manager.shutil.which", side_effect=lambda name: "py.exe" if name == "py" else None), \
+             patch("app.model_manager.subprocess.run", side_effect=fake_run):
+            found = model_manager._find_pip_python(require_voxcpm_abi=True)
+        self.assertIsNotNone(found)
+        cmd, ver = found
+        self.assertEqual(cmd, ["py", "-3.11"])
+        self.assertEqual(ver, (3, 11))
+
+    def test_pip_runtime_uses_cuda_index_on_cuda_machine(self):
+        import types
+
+        captured_cmds: list[list[str]] = []
+
+        class FakeProc:
+            returncode = 0
+            stderr = None
+            stdout = None
+
+            def poll(self):
+                return 0
+
+        def fake_popen(cmd, **_kwargs):
+            captured_cmds.append(list(cmd))
+            return FakeProc()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch("app.model_manager._find_pip_python", return_value=(["python"], (3, 11))), \
+                 patch("app.hardware.detect", return_value=hardware.HardwareProfile(cuda=True, gpu_name="RTX 4090")), \
+                 patch("app.model_manager.subprocess.Popen", side_effect=fake_popen):
+                model_manager._install_pip_runtime(
+                    "voxcpm2", ["voxcpm>=2.0"], version="2.0.0"
+                )
+        self.assertEqual(len(captured_cmds), 1)
+        self.assertIn("--extra-index-url", captured_cmds[0])
+        self.assertIn("https://download.pytorch.org/whl/cu124", captured_cmds[0])
+
 
 class DownloadPatternTests(unittest.TestCase):
     def test_download_hf_model_supports_glob_and_mixed_patterns(self):

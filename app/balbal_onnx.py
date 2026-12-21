@@ -230,10 +230,25 @@ class BalbalOnnxEngine:
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.enable_mem_pattern = False
 
+        from app import hardware
+
+        providers = hardware.preferred_onnx_providers(allow_directml=True)
         self._status(f"Balbal ONNX modeli yükleniyor ({onnx_path.name})…")
-        self._session = ort.InferenceSession(
-            str(onnx_path), opts, providers=["CPUExecutionProvider"]
-        )
+        session = None
+        active_provider = "CPUExecutionProvider"
+        for provider in providers:
+            try:
+                session = ort.InferenceSession(str(onnx_path), opts, providers=[provider])
+                active_provider = provider
+                break
+            except Exception as exc:
+                log.warning("Balbal ONNX provider %s başlatılamadı, sonraki deneniyor: %s", provider, exc)
+        if session is None:
+            session = ort.InferenceSession(str(onnx_path), opts, providers=["CPUExecutionProvider"])
+            active_provider = "CPUExecutionProvider"
+        self._session = session
+        self.active_provider = active_provider
+        self._status(f"Balbal ONNX hazır ({active_provider.replace('ExecutionProvider', '')}).")
         inputs = self._session.get_inputs()
         if inputs:
             self._input_name = inputs[0].name
@@ -255,10 +270,14 @@ class BalbalOnnxEngine:
         audio_path: str | Path,
         *,
         timestamps: bool = False,
+        progress_callback=None,
+        should_stop=None,
     ) -> tuple[str, list[tuple[float, float, str]], float]:
         """Transcribe ``audio_path`` and return ``(text, segments, duration_sec)``."""
         if self._session is None:
             self.load()
+        if progress_callback:
+            progress_callback(10, "Ses hazırlanıyor", "16 kHz mono dönüşüm…")
         self._status("Ses dosyası hazırlanıyor (16 kHz)…")
         wave = decode_audio_16k_mono(Path(audio_path))
         duration_sec = float(wave.size) / float(SAMPLE_RATE)
@@ -270,13 +289,23 @@ class BalbalOnnxEngine:
 
         self._status("Ses dosyası yazıya çevriliyor…")
         if wave.size <= win_samples:
+            if should_stop and should_stop():
+                raise RuntimeError("CANCELLED")
+            if progress_callback:
+                progress_callback(30, "Yazıya çevriliyor", f"0/{duration_sec:.1f} sn")
             merged_lp = self._forward(wave)
         else:
             pieces: list[np.ndarray] = []
             start = 0
             idx = 0
+            total_windows = max(1, (max(0, wave.size - win_samples) + step_samples - 1) // step_samples + 1)
             while start < wave.size:
+                if should_stop and should_stop():
+                    raise RuntimeError("CANCELLED")
                 end = min(wave.size, start + win_samples)
+                pct = int(15 + 80 * min(1.0, float(idx) / float(total_windows)))
+                if progress_callback:
+                    progress_callback(pct, "Yazıya çevriliyor", f"Parça {idx + 1}/{total_windows}")
                 lp = self._forward(wave[start:end])
                 left = trim_frames if idx > 0 else 0
                 right = (lp.shape[0] - trim_frames) if end < wave.size else lp.shape[0]
@@ -288,5 +317,9 @@ class BalbalOnnxEngine:
                 idx += 1
             merged_lp = np.concatenate(pieces, axis=0) if pieces else self._forward(wave[:win_samples])
 
+        if progress_callback:
+            progress_callback(96, "Metin birleştiriliyor", "")
         text, segments = ctc_greedy_decode(merged_lp, self.vocab)
+        if progress_callback:
+            progress_callback(100, "Tamamlandı", "")
         return text, (segments if timestamps else []), duration_sec

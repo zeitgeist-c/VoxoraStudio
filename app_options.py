@@ -234,7 +234,7 @@ class TrayOption:
     set_setting: Callable[[str, object], None]
 
     def is_enabled(self) -> bool:
-        return bool(self._get(SETTING_MINIMIZE_TO_TRAY, True))
+        return bool(self._get(SETTING_MINIMIZE_TO_TRAY, False))
 
     def set_enabled(self, enabled: bool) -> bool:
         enabled = bool(enabled)

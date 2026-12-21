@@ -286,18 +286,41 @@ class EmaOnnxEngine:
         root = self._where or ensure_models(progress or self._status)
         with open(Path(root) / "meta.json", encoding="utf-8") as handle:
             self._meta = json.load(handle)
+        from app import hardware
+
         options = ort.SessionOptions()
-        # DirectML measured and rejected (15x slower than CPU); always CPU.
-        self._sessions = {
-            name: ort.InferenceSession(
-                str(Path(root) / f"{name}.onnx"),
-                options,
-                providers=["CPUExecutionProvider"],
-            )
-            for name in ("text", "sound", "decoder")
-        }
+        # GPU-first for CUDA (NVIDIA); DirectML stays off for EMA (measured 15x slower on AMD).
+        providers = hardware.preferred_onnx_providers(allow_directml=False)
+        active_provider = "CPUExecutionProvider"
+        sessions = None
+        for provider in providers:
+            try:
+                sessions = {
+                    name: ort.InferenceSession(
+                        str(Path(root) / f"{name}.onnx"),
+                        options,
+                        providers=[provider],
+                    )
+                    for name in ("text", "sound", "decoder")
+                }
+                active_provider = provider
+                break
+            except Exception as exc:
+                log.warning("EMA ONNX provider %s başlatılamadı: %s", provider, exc)
+        if sessions is None:
+            sessions = {
+                name: ort.InferenceSession(
+                    str(Path(root) / f"{name}.onnx"),
+                    options,
+                    providers=["CPUExecutionProvider"],
+                )
+                for name in ("text", "sound", "decoder")
+            }
+            active_provider = "CPUExecutionProvider"
+        self._sessions = sessions
+        self.active_provider = active_provider
         self._frontend = Frontend(self._meta["vocab"])
-        self._status("EMA Lightning hazır (ONNX, CPU).")
+        self._status(f"EMA Lightning hazır (ONNX, {active_provider.replace('ExecutionProvider', '')}).")
         return self
 
     def synthesize(

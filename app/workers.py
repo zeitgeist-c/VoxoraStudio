@@ -95,7 +95,10 @@ class TqdmProgressBridge:
                 pass
 
     def isatty(self) -> bool:
-        return bool(self.passthrough and self.passthrough.isatty())
+        try:
+            return bool(self.passthrough and self.passthrough.isatty())
+        except Exception:
+            return False
 
 
 class SynthWorker(QThread):
@@ -108,8 +111,8 @@ class SynthWorker(QThread):
     cancelled = pyqtSignal(str)
     failed = pyqtSignal(str)
 
-    def __init__(self, engine: TTSEngine, chunks: list[str], settings: dict):
-        super().__init__()
+    def __init__(self, engine: TTSEngine, chunks: list[str], settings: dict, parent=None):
+        super().__init__(parent)
         self.engine = engine
         self.chunks = chunks
         self.settings = settings
@@ -164,7 +167,19 @@ class SynthWorker(QThread):
                 self.failed.emit("Ses örnekleme oranı alınamadı.")
                 return
 
-            merged = np.concatenate(waves) if waves else np.zeros(0, dtype=np.float32)
+            if waves:
+                total_samples = sum(w.size for w in waves)
+                merged = np.empty(total_samples, dtype=np.float32)
+                offset = 0
+                for i in range(len(waves)):
+                    piece = waves[i]
+                    end = offset + piece.size
+                    merged[offset:end] = piece
+                    offset = end
+                    waves[i] = None
+                waves.clear()
+            else:
+                merged = np.zeros(0, dtype=np.float32)
             self.finished_ok.emit(merged, sr)
         except Exception as e:
             log.exception("Sentez hatası")
@@ -410,6 +425,7 @@ class TranscribeWorker(QThread):
     """Run speech-to-text transcription off the UI thread."""
 
     status = pyqtSignal(str)
+    progress = pyqtSignal(int, str, str)  # percent (0..100), stage, detail
     finished_ok = pyqtSignal(object)
     failed = pyqtSignal(str)
     cancelled = pyqtSignal(str)
@@ -436,6 +452,10 @@ class TranscribeWorker(QThread):
     def is_cancelled(self) -> bool:
         return self._cancel.is_cancelled()
 
+    def _on_progress(self, percent: int, stage: str, detail: str) -> None:
+        if not self._cancel.is_cancelled():
+            self.progress.emit(max(0, min(100, int(percent))), str(stage), str(detail))
+
     def run(self) -> None:
         from stt_engine import STTEngine
 
@@ -448,8 +468,20 @@ class TranscribeWorker(QThread):
                 self._audio_path,
                 language=self._language,
                 timestamps=self._timestamps,
+                progress_callback=self._on_progress,
+                should_stop=self._cancel.should_stop,
             )
+        except RuntimeError as exc:
+            if str(exc) == "CANCELLED" or self._cancel.is_cancelled():
+                self.cancelled.emit(_t("İşlem kullanıcı tarafından durduruldu."))
+                return
+            log.exception("STT dönüştürme hatası")
+            self.failed.emit(str(exc))
+            return
         except Exception as exc:
+            if self._cancel.is_cancelled():
+                self.cancelled.emit(_t("İşlem kullanıcı tarafından durduruldu."))
+                return
             log.exception("STT dönüştürme hatası")
             self.failed.emit(str(exc))
             return

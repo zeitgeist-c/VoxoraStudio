@@ -122,8 +122,8 @@ class TrayOptionTests(unittest.TestCase):
             get_setting=lambda k, d=None: self.store.get(k, d),
             set_setting=lambda k, v: self.store.set(k, v))
 
-    def test_defaults_to_enabled(self):
-        self.assertTrue(self.tray.is_enabled())
+    def test_defaults_to_disabled(self):
+        self.assertFalse(self.tray.is_enabled())
 
     def test_can_be_disabled(self):
         self.assertTrue(self.tray.set_enabled(False))
