@@ -450,6 +450,122 @@ class UxFixesTests(unittest.TestCase):
         self.assertTrue(saved[-1].get("initial_model_scan_done"))
         i18n.set_language("en")
 
+    def test_init_engine_async_closes_old_dialog_and_retires_running_loader(self):
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        class FakeLoader(QObject):
+            status = pyqtSignal(str)
+            ok = pyqtSignal(object)
+            fail = pyqtSignal(str)
+            finished = pyqtSignal()
+
+            def __init__(self, engine_name=None):
+                super().__init__()
+                self.engine_name = engine_name
+                self.running = False
+
+            def isRunning(self):
+                return self.running
+
+            def start(self):
+                self.running = True
+
+        class FakeDialog:
+            def __init__(self, _parent=None):
+                self.closed = False
+                self.deleted = False
+
+            def add_status(self, _msg):
+                pass
+
+            def show(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+            def deleteLater(self):
+                self.deleted = True
+
+        real_init = MainWindow._init_engine_async
+        win, _ = self._window({"ui_language": "tr"})
+        win._first_run_pending = False
+        created_loaders: list[FakeLoader] = []
+        created_dialogs: list[FakeDialog] = []
+
+        def make_loader(engine_name=None):
+            loader = FakeLoader(engine_name)
+            created_loaders.append(loader)
+            return loader
+
+        def make_dialog(parent=None):
+            dlg = FakeDialog(parent)
+            created_dialogs.append(dlg)
+            return dlg
+
+        with patch.object(main_window, "EngineLoader", side_effect=make_loader), \
+             patch.object(main_window, "ModelLoadDialog", side_effect=make_dialog):
+            real_init(win)
+            self.assertEqual(len(created_dialogs), 1)
+            self.assertEqual(len(created_loaders), 1)
+            real_init(win)
+
+        self.assertEqual(len(created_dialogs), 2)
+        self.assertTrue(created_dialogs[0].closed)
+        self.assertTrue(created_dialogs[0].deleted)
+        self.assertIn(created_loaders[0], win._retired_loaders)
+        self.assertIs(win._loader, created_loaders[1])
+        # Finishing retired loader removes it cleanly
+        created_loaders[0].running = False
+        created_loaders[0].finished.emit()
+        self.assertNotIn(created_loaders[0], win._retired_loaders)
+        i18n.set_language("en")
+
+    def test_first_run_suppresses_competing_dialog_and_duplicate_ema_loader(self):
+        from PyQt6.QtCore import QObject, pyqtSignal
+
+        class FakeLoader(QObject):
+            status = pyqtSignal(str)
+            ok = pyqtSignal(object)
+            fail = pyqtSignal(str)
+            finished = pyqtSignal()
+
+            def __init__(self, engine_name=None):
+                super().__init__()
+                self.engine_name = engine_name
+
+            def isRunning(self):
+                return True
+
+            def start(self):
+                pass
+
+        real_init = MainWindow._init_engine_async
+        win, _ = self._window({"ui_language": "tr"})
+        win._first_run_pending = True
+        win._engine_name = "ema"
+
+        with patch.object(main_window, "EngineLoader", side_effect=FakeLoader), \
+             patch.object(main_window, "ModelLoadDialog") as dialog_cls:
+            real_init(win)
+        dialog_cls.assert_not_called()
+        self.assertIsNone(win._model_dialog)
+        self.assertTrue(win._engine_loading)
+
+        # Choosing EMA while it is already loading must not spawn a second loader
+        with patch.object(win, "_init_engine_async") as init_mock:
+            win._on_first_run_selected("ema")
+        self.assertFalse(win._first_run_pending)
+        init_mock.assert_not_called()
+
+        # Choosing EMA once already loaded also must not reload
+        win._engine_loading = False
+        win.engine = SimpleNamespace(engine_name="ema", device_name="cpu")
+        with patch.object(win, "_init_engine_async") as init_mock:
+            win._on_first_run_selected("ema")
+        init_mock.assert_not_called()
+        i18n.set_language("en")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -449,6 +449,100 @@ class VoxCpmAdapterTests(unittest.TestCase):
         self.assertIn("--extra-index-url", captured_cmds[0])
         self.assertIn("https://download.pytorch.org/whl/cu124", captured_cmds[0])
 
+    def test_pip_runtime_drains_large_stdout_and_reports_progress(self):
+        import subprocess as real_subprocess
+        import sys
+
+        captured_cmds: list[list[str]] = []
+        progress_events: list[downloader.DownloadProgress] = []
+        real_popen = real_subprocess.Popen
+
+        def fake_popen(cmd, **kwargs):
+            captured_cmds.append(list(cmd))
+            script = (
+                "import time\n"
+                "for i in range(2000):\n"
+                "    print('Downloading pkg-' + str(i) + ' ' + 'x'*50)\n"
+                "print('Successfully installed voxcpm-2.0.0')\n"
+            )
+            return real_popen([sys.executable, "-c", script], **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch("app.model_manager._find_pip_python", return_value=([sys.executable], (3, 11))), \
+                 patch("app.hardware.detect", return_value=hardware.HardwareProfile(cuda=False)), \
+                 patch("app.model_manager.subprocess.Popen", side_effect=fake_popen):
+                model_manager._install_pip_runtime(
+                    "voxcpm2",
+                    ["voxcpm>=2.0"],
+                    version="2.0.0",
+                    on_progress=progress_events.append,
+                )
+        self.assertEqual(len(captured_cmds), 1)
+        self.assertIn("--progress-bar", captured_cmds[0])
+        self.assertIn("off", captured_cmds[0])
+        self.assertTrue(any("Downloading pkg-" in ev.filename for ev in progress_events))
+
+    def test_pip_runtime_surfaces_tail_error_on_failure(self):
+        import subprocess as real_subprocess
+        import sys
+
+        real_popen = real_subprocess.Popen
+
+        def fake_popen(_cmd, **kwargs):
+            script = (
+                "import sys\n"
+                "print('Collecting voxcpm>=2.0')\n"
+                "print('ERROR: Could not find a version that satisfies the requirement voxcpm>=2.0')\n"
+                "sys.exit(1)\n"
+            )
+            return real_popen([sys.executable, "-c", script], **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch("app.model_manager._find_pip_python", return_value=([sys.executable], (3, 11))), \
+                 patch("app.hardware.detect", return_value=hardware.HardwareProfile(cuda=False)), \
+                 patch("app.model_manager.subprocess.Popen", side_effect=fake_popen):
+                with self.assertRaises(downloader.DownloadError) as ctx:
+                    model_manager._install_pip_runtime(
+                        "voxcpm2", ["voxcpm>=2.0"], version="2.0.0"
+                    )
+        self.assertIn("ERROR: Could not find a version", str(ctx.exception))
+
+    def test_voxcpm_load_disables_optimize_without_triton(self):
+        import types
+        from app import voxcpm_engine
+
+        captured: list[dict] = []
+
+        class FakeTtsModel:
+            sample_rate = 48_000
+
+        class FakeVoxCPM:
+            tts_model = FakeTtsModel()
+
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                captured.append(kwargs)
+                return cls()
+
+        fake_mod = types.SimpleNamespace(VoxCPM=FakeVoxCPM)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "models" / "voxcpm2").mkdir(parents=True)
+            with patch("app.paths.user_data_root", return_value=root), \
+                 patch("app.paths.package_root", return_value=root), \
+                 patch("app.voxcpm_engine.importlib.util.find_spec", return_value=None), \
+                 patch.dict("sys.modules", {"voxcpm": fake_mod}):
+                adapter = voxcpm_engine.VoxCpmAdapter(device="cuda")
+                adapter.load()
+        self.assertEqual(len(captured), 1)
+        self.assertFalse(captured[0]["optimize"])
+
 
 class DownloadPatternTests(unittest.TestCase):
     def test_download_hf_model_supports_glob_and_mixed_patterns(self):

@@ -369,6 +369,9 @@ class MainWindow(QMainWindow):
         self._mic_timer.setInterval(250)
         self._mic_timer.timeout.connect(self._update_mic_timer)
         self._first_run_dialog = None
+        self._first_run_pending: bool = False
+        self._model_dialog = None
+        self._retired_loaders: list[QThread] = []
         self._update_worker: UpdateWorker | None = None
         self._update_manual = False
         self._update_info = None
@@ -379,6 +382,12 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._load_saved_settings()
         # First launch: show the wizard when no downloadable engine is installed.
+        try:
+            from app import first_run
+
+            self._first_run_pending = first_run.should_show()
+        except Exception:
+            self._first_run_pending = False
         QTimer.singleShot(0, self._maybe_show_first_run)
         # System tray icon: the t("Minimize to tray on close") preference drives this;
         # it is bound. Always created; unused when the preference is off.
@@ -3489,14 +3498,36 @@ class MainWindow(QMainWindow):
 
     def _init_engine_async(self):
         """Model yükleme uzun sürebilir; ayrı thread."""
+        old_dialog = getattr(self, "_model_dialog", None)
+        if old_dialog is not None:
+            self._model_dialog = None
+            try:
+                old_dialog.close()
+                old_dialog.deleteLater()
+            except RuntimeError:
+                pass
+
+        old_loader = getattr(self, "_loader", None)
+        if old_loader is not None and old_loader.isRunning():
+            retired = getattr(self, "_retired_loaders", None)
+            if retired is None:
+                retired = []
+                self._retired_loaders = retired
+            if old_loader not in retired:
+                retired.append(old_loader)
+                old_loader.finished.connect(
+                    lambda w=old_loader: self._on_retired_loader_finished(w)
+                )
+
         self._loader_seq += 1
         seq = self._loader_seq
         self._engine_loading = True
         self._refresh_engine_combo_enabled(busy=False)
-        self._model_dialog = ModelLoadDialog(self)
-        spec = engine_registry.spec(self._engine_name)
-        self._model_dialog.add_status(t("Uygulama açıldı. {label} hazırlanıyor.", label=spec.label))
-        self._model_dialog.show()
+        if not getattr(self, "_first_run_pending", False):
+            self._model_dialog = ModelLoadDialog(self)
+            spec = engine_registry.spec(self._engine_name)
+            self._model_dialog.add_status(t("Uygulama açıldı. {label} hazırlanıyor.", label=spec.label))
+            self._model_dialog.show()
 
         loader = EngineLoader(engine_name=self._engine_name)
         self._loader = loader
@@ -3505,6 +3536,16 @@ class MainWindow(QMainWindow):
         loader.fail.connect(lambda msg, s=seq: self._on_engine_failed(msg) if s == self._loader_seq else None)
         loader.finished.connect(self._on_background_worker_finished)
         loader.start()
+
+    def _on_retired_loader_finished(self, worker: QThread) -> None:
+        retired = getattr(self, "_retired_loaders", None)
+        if retired is not None and worker in retired:
+            retired.remove(worker)
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+        self._on_background_worker_finished()
 
     def _on_engine_status(self, message: str):
         self.status_label.setText(message)
@@ -3616,6 +3657,7 @@ class MainWindow(QMainWindow):
             self._model_worker,
             self._stt_worker,
             *self._retiring_workers,
+            *(getattr(self, "_retired_loaders", []) or ()),
         ]
         running = any(worker and worker.isRunning() for worker in workers)
         if self._update_worker is not None and self._update_worker.isRunning() \
@@ -3700,6 +3742,7 @@ class MainWindow(QMainWindow):
                 self._model_worker,
                 self._stt_worker,
                 *self._retiring_workers,
+                *(getattr(self, "_retired_loaders", []) or ()),
             ]
             if not any(worker and worker.isRunning() for worker in workers):
                 self._close_finalized = True
@@ -3950,10 +3993,12 @@ class MainWindow(QMainWindow):
 
         try:
             if not first_run.should_show():
+                self._first_run_pending = False
                 return
             dialog = first_run.FirstRunDialog(self)
             dialog.setModal(False)
             dialog.selected.connect(self._on_first_run_selected)
+            dialog.finished.connect(self._on_first_run_closed)
             dialog.finished.connect(dialog.deleteLater)
             dialog.show()
             dialog.raise_()
@@ -3961,13 +4006,19 @@ class MainWindow(QMainWindow):
             self._first_run_dialog = dialog
         except Exception:
             # The app must run even when the wizard cannot open; the Models tab exists.
+            self._first_run_pending = False
             log.exception("İlk açılış sihirbazı açılamadı")
+
+    def _on_first_run_closed(self, _result: int = 0) -> None:
+        self._first_run_pending = False
+        self._first_run_dialog = None
 
     def _on_first_run_selected(self, engine: str) -> None:
         """Sihirbazda motor seçildi: kurulu değilse indir, sonra etkinleştir."""
         from app import engines as engine_registry
         from app import model_manager
 
+        self._first_run_pending = False
         if not engine:
             self.status_label.setText(
                 t("Motor seçilmedi. Modeller sekmesinden indirebilirsiniz.")
@@ -3977,9 +4028,15 @@ class MainWindow(QMainWindow):
         state = model_manager.state_for(spec.key)
         self._sync_engine_combos(spec.key)
         if state.installed:
+            prev_engine = self._engine_name
             self._engine_name = spec.key
             self._apply_engine_ui_state(spec.key)
             self._save_current_settings()
+            if (prev_engine == spec.key and self._engine_loading) or (
+                self.engine is not None
+                and getattr(self.engine, "engine_name", None) == spec.key
+            ):
+                return
             self._init_engine_async()
             return
         # Downloads progress in the Models tab; the user is pointed there.

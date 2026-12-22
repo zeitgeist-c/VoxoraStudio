@@ -21,6 +21,7 @@ paket ``ValueError`` atar, bu yüzden bayrak cihaza göre verilir.
 """
 from __future__ import annotations
 
+import importlib.util
 import logging
 from collections.abc import Callable
 
@@ -94,10 +95,11 @@ class VoxCpmAdapter:
                 "Ayarlar ▸ Modeller bölümünden indirebilirsiniz."
             )
         self._status(f"{self._label} modeli CUDA üzerinde yükleniyor…")
+        can_optimize = self._device == "cuda" and importlib.util.find_spec("triton") is not None
         self._model = VoxCPM.from_pretrained(
             str(root),
             load_denoiser=False,          # Must not pull in the ModelScope dependency
-            optimize=(self._device == "cuda"),  # torch.compile on CPU is meaningless/errors
+            optimize=can_optimize,        # torch.compile requires triton (often absent on Windows)
             device=self._device,
         )
         self.sample_rate = self.model_sample_rate

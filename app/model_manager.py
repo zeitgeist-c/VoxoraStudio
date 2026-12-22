@@ -22,7 +22,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -313,11 +315,34 @@ def state_for(engine: str) -> EngineState:
     )
 
 
+def _replace_dir_with_retry(
+    src: Path,
+    dst: Path,
+    *,
+    attempts: int = 6,
+    delay: float = 0.5,
+) -> None:
+    """Replace ``dst`` with ``src``, retrying transient Windows file locks."""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            log.warning(
+                "Klasör taşınırken geçici kilit (%d/%d): %s -> %s",
+                attempt + 1, attempts, src, dst,
+            )
+            time.sleep(delay)
+
+
 def _find_pip_python(*, require_voxcpm_abi: bool = False) -> tuple[list[str], tuple[int, int]] | None:
     """Locate a Python interpreter with ``pip`` suitable for installing engine runtimes.
 
     In source runs, uses ``sys.executable``. In packaged (.exe) runs, probes
-    standard Windows Python installations (preferring 3.11, then 3.12, then 3.10).
+    standard Windows Python installations (preferring the bundled minor version,
+    then 3.11, 3.12, 3.10).
     """
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
@@ -352,17 +377,25 @@ def _find_pip_python(*, require_voxcpm_abi: bool = False) -> tuple[list[str], tu
             return None
         return ([sys.executable], ver)
 
+    preferred_versions: list[tuple[int, int]] = []
+    running_ver = sys.version_info[:2]
+    if _abi_ok(running_ver):
+        preferred_versions.append(running_ver)
+    for ver in ((3, 11), (3, 12), (3, 10)):
+        if ver not in preferred_versions:
+            preferred_versions.append(ver)
+
     candidates: list[list[str]] = []
     if shutil.which("py"):
-        candidates.extend([["py", "-3.11"], ["py", "-3.12"], ["py", "-3.10"]])
+        candidates.extend(["py", f"-{maj}.{min_}"] for maj, min_ in preferred_versions)
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
-        for tag in ("Python311", "Python312", "Python310"):
-            exe = Path(local_app) / "Programs" / "Python" / tag / "python.exe"
+        for maj, min_ in preferred_versions:
+            exe = Path(local_app) / "Programs" / "Python" / f"Python{maj}{min_}" / "python.exe"
             if exe.is_file():
                 candidates.append([str(exe)])
-    for tag in ("Python311", "Python312", "Python310"):
-        exe = Path(f"C:/{tag}/python.exe")
+    for maj, min_ in preferred_versions:
+        exe = Path(f"C:/Python{maj}{min_}/python.exe")
         if exe.is_file():
             candidates.append([str(exe)])
     for name in ("python", "python3"):
@@ -426,6 +459,8 @@ def _install_pip_runtime(
             str(packages_dir),
             "--no-user",
             "--disable-pip-version-check",
+            "--progress-bar",
+            "off",
         ]
         try:
             from app import hardware
@@ -443,22 +478,85 @@ def _install_pip_runtime(
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
             creationflags=creationflags,
         )
-        while proc.poll() is None:
-            if should_stop is not None and should_stop():
-                proc.terminate()
+        tail_lines: deque[str] = deque(maxlen=40)
+        progress_prefixes = (
+            "Collecting ",
+            "Downloading ",
+            "Using cached ",
+            "Building wheel",
+            "Installing collected packages",
+            "Successfully installed",
+            "ERROR:",
+        )
+
+        def _drain_output() -> None:
+            stream = proc.stdout
+            if stream is None:
+                return
+            last_emit = 0.0
+            try:
+                for raw_line in stream:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    tail_lines.append(line)
+                    if on_progress and any(line.startswith(p) for p in progress_prefixes):
+                        now = time.monotonic()
+                        if now - last_emit >= 0.25:
+                            last_emit = now
+                            on_progress(downloader.DownloadProgress(
+                                completed=0,
+                                total=0,
+                                speed=0.0,
+                                remaining=None,
+                                filename=f"{rt_key}: {line[:90]}",
+                                phase="download",
+                            ))
+            except (OSError, ValueError):
+                pass
+
+        reader: threading.Thread | None = None
+        if proc.stdout is not None:
+            reader = threading.Thread(
+                target=_drain_output,
+                name=f"pip-drain-{rt_key}",
+                daemon=True,
+            )
+            reader.start()
+
+        try:
+            while proc.poll() is None:
+                if should_stop is not None and should_stop():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    if reader is not None:
+                        reader.join(timeout=2)
+                    raise downloader.Cancelled()
+                time.sleep(0.2)
+            if reader is not None:
+                reader.join(timeout=5)
+        finally:
+            if proc.stdout is not None:
                 try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                raise downloader.Cancelled()
-            time.sleep(0.2)
+                    proc.stdout.close()
+                except OSError:
+                    pass
+
         if proc.returncode != 0:
-            err = (proc.stderr.read() if proc.stderr else "").strip()
-            tail = " | ".join(err.splitlines()[-4:]) if err else f"exit code {proc.returncode}"
+            captured = list(tail_lines)
+            if captured:
+                log.error("pip kurulumu başarısız (%s, çıkış=%s):\n%s", rt_key, proc.returncode, "\n".join(captured))
+            tail = " | ".join(captured[-4:]) if captured else f"exit code {proc.returncode}"
             raise downloader.DownloadError(
                 t("Motor bağımlılıkları kurulamadı ({rt}): {err}", rt=rt_key, err=tail)
             )
@@ -479,12 +577,12 @@ def _install_pip_runtime(
             old = target.with_name(f"{target.name}.old-{os.getpid()}")
             if old.exists():
                 discard_tree(old)
-            os.replace(target, old)
+            _replace_dir_with_retry(target, old)
         try:
-            os.replace(staging, target)
+            _replace_dir_with_retry(staging, target)
         except OSError:
             if old is not None and not target.exists():
-                os.replace(old, target)
+                _replace_dir_with_retry(old, target)
             raise
         if old is not None:
             discard_tree(old)

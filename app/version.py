@@ -1,3 +1,3 @@
 """Voxora Studio'nun tek yetkili sürüm kaynağı."""
 
-__version__ = "0.11.3"
+__version__ = "0.11.4"
