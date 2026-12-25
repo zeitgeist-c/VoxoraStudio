@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QStyle,
@@ -955,3 +956,165 @@ class FileDropZone(QFrame):
             event.acceptProposedAction()
             return
         event.ignore()
+
+
+class ActivityProgressBar(QFrame):
+    """WordArc-style live activity progress strip shown inside the bottom bar."""
+
+    stop_requested = pyqtSignal(str)
+    HOLD_DONE_MS = 4500
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("activityBar")
+        self.setProperty("failed", "false")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._current_job_id = ""
+        self._jobs: dict[str, object] = {}
+        self._last_info = None
+        self._hold = QTimer(self)
+        self._hold.setSingleShot(True)
+        self._hold.timeout.connect(self._hide_if_idle)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 6, 10, 6)
+        row.setSpacing(10)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(10)
+        self.stage_label = QLabel("", self)
+        self.stage_label.setObjectName("activityTitle")
+        self.stage_label.setMinimumWidth(0)
+        self.stage_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.meta_label = QLabel("", self)
+        self.meta_label.setObjectName("activityMeta")
+        self.meta_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.stage_label, 1)
+        top.addWidget(self.meta_label, 0)
+        col.addLayout(top)
+
+        self.bar = QProgressBar(self)
+        self.bar.setObjectName("activityProgress")
+        self.bar.setTextVisible(False)
+        self.bar.setRange(0, 1000)
+        self.bar.setValue(0)
+        col.addWidget(self.bar)
+        row.addLayout(col, 1)
+
+        from i18n import t as _t
+
+        self.stop_button = ActionButton(
+            _t("Durdur"), self, variant="destructive", size="small", icon_name="stop"
+        )
+        self.stop_button.setObjectName("activityStopButton")
+        self.stop_button.clicked.connect(lambda: self.stop_requested.emit(self._current_job_id))
+        row.addWidget(self.stop_button, 0)
+        self.hide()
+
+    def retranslate(self) -> None:
+        from i18n import t as _t
+
+        self.stop_button.setText(_t("Durdur"))
+        if self._last_info is not None and not self.isHidden():
+            self._render(self._last_info)
+
+    def update_job(self, info) -> None:
+        if info.active:
+            self._jobs[info.job_id] = info
+            self._hold.stop()
+            self._render(info)
+            return
+        self._jobs.pop(info.job_id, None)
+        if self._jobs:
+            latest = max(self._jobs.values(), key=lambda j: j.timestamp)
+            self._render(latest)
+            return
+        self._render(info)
+        self._hold.start(self.HOLD_DONE_MS)
+
+    def _hide_if_idle(self) -> None:
+        if not self._jobs:
+            self._current_job_id = ""
+            self._last_info = None
+            self.hide()
+
+    def clear_job(self, job_id: str) -> None:
+        self._jobs.pop(job_id, None)
+        if self._jobs:
+            latest = max(self._jobs.values(), key=lambda j: j.timestamp)
+            self._render(latest)
+            return
+        if self._current_job_id == job_id:
+            self._hold.stop()
+            self._current_job_id = ""
+            self._last_info = None
+            self.hide()
+
+    def is_showing_active(self) -> bool:
+        return bool(self._jobs)
+
+    def _render(self, info) -> None:
+        from app import job_progress
+        from i18n import language as _lang, t as _t
+
+        self._current_job_id = info.job_id
+        self._last_info = info
+        lang = _lang()
+        failed_flag = "true" if info.failed else "false"
+        if self.property("failed") != failed_flag:
+            self.setProperty("failed", failed_flag)
+            _repolish(self)
+
+        display_title = _t(info.title_key) if getattr(info, "title_key", "") else info.title
+        display_stage = _t(info.stage_key) if getattr(info, "stage_key", "") else info.stage
+        display_detail = info.detail
+        counts = getattr(info, "detail_counts", None)
+        if counts is not None:
+            ok_n, fail_n = counts
+            display_detail = _t("✓ {ok} başarılı", ok=ok_n)
+            if fail_n > 0:
+                display_detail += _t(", ✗ {fail} başarısız", fail=fail_n)
+        elif getattr(info, "detail_key", ""):
+            display_detail = _t(info.detail_key)
+
+        title = f"{display_title}: {display_stage}" if display_title and display_stage else (display_stage or display_title)
+        if info.total_items > 1 and info.done_items > 0:
+            prefix = f"[{info.done_items}/{info.total_items}] "
+            if not title.startswith("["):
+                title = prefix + title
+        if info.total_seconds > 0 and info.done_seconds > 0 and info.active:
+            title += f" ({job_progress.format_duration(info.done_seconds, lang)} / {job_progress.format_duration(info.total_seconds, lang)})"
+        self.stage_label.setText(title)
+        self.stage_label.setToolTip(f"{title}\n{display_detail}".strip() if display_detail else title)
+
+        parts: list[str] = []
+        if info.percent is not None:
+            pct = max(0.0, min(100.0, float(info.percent)))
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(round(pct * 10)))
+            parts.append(f"%{int(round(pct))}" if lang == "tr" else f"{int(round(pct))}%")
+        elif info.active:
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(0 if info.failed else 1000)
+
+        if display_detail and not info.active:
+            parts.append(display_detail)
+        elif info.active:
+            if info.speed is not None and info.speed > 0:
+                parts.append(job_progress.format_speed(info.speed, lang))
+            if info.eta_seconds is not None:
+                parts.append(_t("{eta} kaldı", eta=job_progress.format_duration(info.eta_seconds, lang)))
+            elif info.elapsed_seconds is not None and info.elapsed_seconds >= 1.0:
+                parts.append(job_progress.format_duration(info.elapsed_seconds, lang))
+            if display_detail and not parts:
+                parts.append(display_detail)
+        self.meta_label.setText(" · ".join(parts))
+        self.stop_button.setVisible(bool(info.active and info.cancellable))
+        self.show()

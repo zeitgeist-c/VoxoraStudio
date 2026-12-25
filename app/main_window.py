@@ -94,8 +94,9 @@ from .theme import (
     mark_muted,
     theme_tokens,
 )
-from .widgets import (
+from app.widgets import (
     ActionButton,
+    ActivityProgressBar,
     FileDropZone,
     FormatTile,
     PageHeader,
@@ -493,20 +494,6 @@ class MainWindow(QMainWindow):
             self._populate_engine_combo()
         if hasattr(self, "stt_engine_combo") or hasattr(self, "stt_generate_engine_combo"):
             self._populate_stt_engine_combo()
-        if hasattr(self, "compress_bitrate_combo"):
-            current = self.compress_bitrate_combo.currentData()
-            self.compress_bitrate_combo.blockSignals(True)
-            self.compress_bitrate_combo.clear()
-            for label, val in [
-                (t("Düşük (32 kbps)"), "32k"),
-                (t("Normal (48 kbps)"), "48k"),
-                (t("Yüksek (64 kbps)"), "64k"),
-                (t("Çok yüksek (96 kbps)"), "96k"),
-            ]:
-                self.compress_bitrate_combo.addItem(label, val)
-            index = self.compress_bitrate_combo.findData(current)
-            self.compress_bitrate_combo.setCurrentIndex(index if index >= 0 else 1)
-            self.compress_bitrate_combo.blockSignals(False)
         self._set_button_tooltips()
 
     def _refresh_dynamic_texts(self) -> None:
@@ -532,6 +519,8 @@ class MainWindow(QMainWindow):
                     method()
                 except (RuntimeError, AttributeError, TypeError):
                     continue
+        if hasattr(self, "activity_bar"):
+            self.activity_bar.retranslate()
         if hasattr(self, "_tools_studio"):
             self._tools_studio.retranslate()
             for lbl, key in getattr(self, "_tool_group_labels", []):
@@ -713,20 +702,29 @@ class MainWindow(QMainWindow):
 
         status_bar = QFrame()
         status_bar.setObjectName("statusBar")
-        status_row = QHBoxLayout(status_bar)
-        status_row.setContentsMargins(14, 8, 14, 8)
+        status_bar_col = QVBoxLayout(status_bar)
+        status_bar_col.setContentsMargins(14, 6, 14, 8)
+        status_bar_col.setSpacing(6)
+        self.activity_bar = ActivityProgressBar(status_bar)
+        self.activity_bar.stop_requested.connect(self._on_activity_stop_requested)
+        status_bar_col.addWidget(self.activity_bar)
+
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(10)
         self.engine_status_pill = StatusPill(t("MOTOR"), "info")
         self.status_label = QLabel(t("Motor yükleniyor..."))
         self.status_label.setObjectName("statusMessage")
         self.status_label.setWordWrap(True)
         self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
         self.progress.setTextVisible(False)
         self.progress.setMaximumWidth(180)
         status_row.addWidget(self.engine_status_pill)
         status_row.addWidget(self.status_label, stretch=1)
         status_row.addWidget(self.progress)
+        status_bar_col.addLayout(status_row)
         root.addWidget(status_bar)
 
         self._connect_ui_signals()
@@ -1101,11 +1099,12 @@ class MainWindow(QMainWindow):
             cat_list.addWidget(button)
             self._settings_cat_buttons.append(button)
         self._settings_cat_buttons[0].setChecked(True)
-        cat_list.addStretch(1)
         cat_card.content_layout.addLayout(cat_list)
-        cat_card.setFixedWidth(210)
+        cat_card.setMinimumWidth(220)
+        cat_card.setMaximumWidth(250)
+        cat_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         cat_card.setObjectName("subNavPanel")
-        settings_layout.addWidget(cat_card)
+        settings_layout.addWidget(cat_card, 0, Qt.AlignmentFlag.AlignTop)
 
         self._settings_stack = QStackedWidget()
 
@@ -1386,8 +1385,8 @@ class MainWindow(QMainWindow):
         self.btn_compress_output_dir = ActionButton(t("Seç"), variant="secondary", size="small", icon_name="folder")
         self._bind_text(self.btn_compress_output_dir.setText, "Seç")
         self.btn_compress_output_dir.clicked.connect(self.on_compress_select_output_dir)
-        self.btn_compress_clear_output = ActionButton(t("Temizle"), variant="ghost", size="small", icon_name="close")
-        self._bind_text(self.btn_compress_clear_output.setText, "Temizle")
+        self.btn_compress_clear_output = ActionButton(t("Sıfırla"), variant="ghost", size="small", icon_name="reset")
+        self._bind_text(self.btn_compress_clear_output.setText, "Sıfırla")
         self.btn_compress_clear_output.clicked.connect(self.on_compress_clear_output_dir)
         compress_out_row.addWidget(self.btn_compress_output_dir)
         compress_out_row.addWidget(self.btn_compress_clear_output)
@@ -1706,94 +1705,53 @@ class MainWindow(QMainWindow):
                 self._tool_buttons.append(button)
                 self._tool_icon_names.append(icon_name)
         self._tool_buttons[0].setChecked(True)
-        tools_list.addStretch(1)
         tools_card.content_layout.addLayout(tools_list)
-        tools_card.setFixedWidth(248)
+        tools_card.setMinimumWidth(264)
+        tools_card.setMaximumWidth(296)
+        tools_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         tools_card.setObjectName("subNavPanel")
-        compress_layout.addWidget(tools_card)
+        compress_layout.addWidget(tools_card, 0, Qt.AlignmentFlag.AlignTop)
 
         # Tool stack
         self._tool_stack = QStackedWidget()
         self._tool_stack.setObjectName("toolStack")
 
-        # Tool 0: Compress (Opus)
-        compress_body = QWidget()
-        compress_col = QVBoxLayout(compress_body)
-        compress_col.setContentsMargins(0, 0, 0, 0)
-        compress_col.setSpacing(12)
-
-        self.compress_files_card = SectionCard(
-            t("Kaynak Dosyalar"),
-            t("WAV, MP3, FLAC veya OGG dosyalarını listeye ekleyin."),
-        )
-        self._bind_card(
-            self.compress_files_card,
-            "Kaynak Dosyalar",
-            "WAV, MP3, FLAC veya OGG dosyalarını listeye ekleyin.",
-        )
-        self._compress_drop_zone = FileDropZone(
-            t("Ses dosyalarını buraya sürükleyin veya seçin"),
-            t("WAV, MP3, FLAC, OGG, OPUS · Toplu sıkıştırma desteklenir"),
-            "",
-            icon_name="compress",
-            extensions=media_tools.AUDIO_EXTENSIONS,
-            parent=self.compress_files_card,
-        )
-        self._compress_drop_zone.files_dropped.connect(self._add_compress_paths)
-        self._compress_drop_zone.browse_clicked.connect(self.on_compress_add_files)
-        self.compress_files_card.content_layout.addWidget(self._compress_drop_zone)
-        compress_buttons = QHBoxLayout()
-        compress_buttons.setSpacing(8)
-        self.btn_compress_add = ActionButton(t("Dosya Ekle"), variant="secondary", size="small", icon_name="file-add")
-        self._bind_text(self.btn_compress_add.setText, "Dosya Ekle")
-        self.btn_compress_clear = ActionButton(t("Listeyi Temizle"), variant="ghost", size="small", icon_name="delete")
-        self._bind_text(self.btn_compress_clear.setText, "Listeyi Temizle")
-        compress_buttons.addWidget(self.btn_compress_add)
-        compress_buttons.addWidget(self.btn_compress_clear)
-        compress_buttons.addStretch(1)
-        self.compress_files_card.content_layout.addLayout(compress_buttons)
-        self.compress_file_list = QListWidget()
-        self.compress_file_list.setMinimumHeight(100)
-        self.compress_files_card.content_layout.addWidget(self.compress_file_list)
-        compress_col.addWidget(self.compress_files_card)
-
-        options_card = SectionCard(t("Sıkıştırma Ayarları"), t("Konuşma için dengeli Opus kalitesini ve çıktı konumunu seçin."))
-        self._bind_card(
-            options_card,
-            "Sıkıştırma Ayarları",
-            "Konuşma için dengeli Opus kalitesini ve çıktı konumunu seçin.",
-        )
-        bitrate_row = QHBoxLayout()
-        bitrate_row.addWidget(QLabel("Bitrate:"))
-        self.compress_bitrate_combo = QComboBox()
-        for label, val in [(t("Düşük (32 kbps)"), "32k"), (t("Normal (48 kbps)"), "48k"), (t("Yüksek (64 kbps)"), "64k"), (t("Çok yüksek (96 kbps)"), "96k")]:
-            self.compress_bitrate_combo.addItem(label, val)
-        self.compress_bitrate_combo.setCurrentIndex(1)
-        bitrate_row.addWidget(self.compress_bitrate_combo)
-        bitrate_row.addStretch()
-        self.compress_bitrate_combo.currentIndexChanged.connect(self._save_current_settings)
-        options_card.content_layout.addLayout(bitrate_row)
-
-        compress_col.addWidget(options_card)
-
-        results_card = SectionCard(t("Sonuçlar"))
-        self._bind_card(results_card, "Sonuçlar")
-        self.compress_results = QListWidget()
-        self.compress_results.setMinimumHeight(90)
-        self.compress_results.setMaximumHeight(160)
-        results_card.content_layout.addWidget(self.compress_results)
-        compress_col.addWidget(results_card)
-        compress_col.addStretch(1)
-        self._tool_stack.addWidget(compress_body)
-
-        # Tools 1..7: Tools Studio (FFmpeg offline media suite)
+        # Tools 0..7: unified Tools Studio (including Compress/Opus at index 0)
         self._tools_studio = ToolsStudioHost(self)
         self._tools_studio.status_message.connect(lambda msg: self.status_label.setText(msg))
-        self._tools_studio.busy_changed.connect(lambda busy: self.btn_compress_start.setEnabled(not busy))
+        self._tools_studio.busy_changed.connect(self._on_tools_busy_changed)
+        self._tools_studio.progress_updated.connect(self._on_tools_progress_updated)
         self._tools_studio.play_file_requested.connect(self._play_tool_output)
         self._tools_studio.open_folder_requested.connect(self._show_file_in_folder)
         self._tools_studio.send_to_stt_requested.connect(self._send_audio_to_stt)
-        for tool_idx in range(1, 8):
+
+        p0 = self._tools_studio.panel(0)
+        self.compress_files_card = p0.files_card
+        self._compress_drop_zone = p0.drop_zone
+        self.compress_file_list = p0.file_list
+        self.btn_compress_clear = p0.btn_clear
+        self.btn_compress_add = p0.drop_zone.browse_button
+        self.compress_bitrate_combo = p0.bitrate_combo
+        self.compress_results = p0.results_list
+        self.compress_bitrate_combo.currentIndexChanged.connect(self._save_current_settings)
+        if self.compress_output_dir:
+            p0.output_dir_edit.setText(self.compress_output_dir)
+
+        def _sync_compress_out_dir(folder: str) -> None:
+            self.compress_output_dir = folder or None
+            if hasattr(self, "compress_output_label"):
+                if self.compress_output_dir:
+                    self.compress_output_label.setText(self.compress_output_dir)
+                    self.compress_output_label.setProperty("muted", False)
+                else:
+                    self.compress_output_label.setText(t("(boş = orijinal dosyanın yanına kaydet)"))
+                    mark_muted(self.compress_output_label)
+                self._refresh_widget_style(self.compress_output_label)
+            self._save_current_settings()
+
+        p0.output_dir_changed = _sync_compress_out_dir
+
+        for tool_idx in range(8):
             panel = self._tools_studio.panel(tool_idx)
             if panel is not None:
                 self._tool_stack.addWidget(panel)
@@ -3124,12 +3082,57 @@ class MainWindow(QMainWindow):
             t("{label} bağlantısı kaldırıldı.", label=spec.label) if linked else t("{label} kaldırıldı.", label=spec.label)
         )
 
+    def _on_tools_busy_changed(self, busy: bool) -> None:
+        if not hasattr(self, "btn_compress_start"):
+            return
+        if busy:
+            active_idx = self._tools_studio._active_index if hasattr(self, "_tools_studio") else None
+            busy_label = t("Sıkıştırılıyor…") if active_idx == 0 else t("İşleniyor…")
+            if isinstance(self.btn_compress_start, ActionButton):
+                self.btn_compress_start.set_busy(True, busy_label)
+            else:
+                self.btn_compress_start.setEnabled(False)
+        else:
+            if isinstance(self.btn_compress_start, ActionButton):
+                self.btn_compress_start.set_busy(False)
+            self.btn_compress_start.setEnabled(True)
+            self._sync_active_tool_action()
+
+    def _on_tools_progress_updated(self, info) -> None:
+        if hasattr(self, "activity_bar"):
+            self.activity_bar.update_job(info)
+        if hasattr(self, "progress"):
+            if info.active:
+                self.progress.hide()
+                if info.percent is not None:
+                    self.progress.setRange(0, 1000)
+                    self.progress.setValue(int(round(max(0.0, min(100.0, float(info.percent))) * 10)))
+                else:
+                    self.progress.setRange(0, 0)
+            else:
+                self.progress.show()
+                self.progress.setRange(0, 1)
+                self.progress.setValue(1 if (not info.failed and info.percent == 100.0) else 0)
+
+    def _on_activity_stop_requested(self, job_id: str) -> None:
+        if job_id == "tools_studio" and hasattr(self, "_tools_studio"):
+            self._tools_studio.request_cancel()
+
     def _sync_active_tool_action(self) -> None:
         if not hasattr(self, "_tool_stack") or not hasattr(self, "btn_compress_start"):
             return
         idx = self._tool_stack.currentIndex()
         label_key, icon_name, visible = TOOL_ACTION_SPECS.get(idx, ("", "info", False))
         self.btn_compress_start.setVisible(visible)
+        if hasattr(self, "_tools_studio") and self._tools_studio.is_running():
+            # Keep busy state intact while a background tool run is active.
+            active_idx = self._tools_studio._active_index
+            busy_label = t("Sıkıştırılıyor…") if active_idx == 0 else t("İşleniyor…")
+            if isinstance(self.btn_compress_start, ActionButton):
+                self.btn_compress_start.set_busy(True, busy_label)
+            else:
+                self.btn_compress_start.setEnabled(False)
+            return
         if visible and label_key:
             self.btn_compress_start.setText(t(label_key))
             if hasattr(self.btn_compress_start, "set_icon_name"):
@@ -3144,9 +3147,7 @@ class MainWindow(QMainWindow):
 
     def _on_active_tool_action(self) -> None:
         idx = self._tool_stack.currentIndex() if hasattr(self, "_tool_stack") else 0
-        if idx == 0:
-            self.on_compress_start()
-        elif hasattr(self, "_tools_studio"):
+        if hasattr(self, "_tools_studio"):
             self._tools_studio.start_tool(idx)
 
     def _play_tool_output(self, path: str) -> None:
@@ -3205,8 +3206,6 @@ class MainWindow(QMainWindow):
         self.btn_queue_run.clicked.connect(self.on_queue_run)
         self.btn_queue_clear.clicked.connect(self.on_queue_clear)
 
-        self.btn_compress_add.clicked.connect(self.on_compress_add_files)
-        self.btn_compress_clear.clicked.connect(self.on_compress_clear)
         self.btn_compress_start.clicked.connect(self._on_active_tool_action)
 
     def _switch_page(self, index: int, *, animate: bool = True):
@@ -3656,6 +3655,7 @@ class MainWindow(QMainWindow):
             self._compress_worker,
             self._model_worker,
             self._stt_worker,
+            getattr(getattr(self, "_tools_studio", None), "_worker", None),
             *self._retiring_workers,
             *(getattr(self, "_retired_loaders", []) or ()),
         ]
@@ -3688,6 +3688,8 @@ class MainWindow(QMainWindow):
                 self._compress_worker.request_cancel()
             if self._model_worker and self._model_worker.isRunning():
                 self._model_worker.request_cancel()
+            if hasattr(self, "_tools_studio") and self._tools_studio.is_running():
+                self._tools_studio.request_cancel()
             self.status_label.setText(t("Çalışan işlem tamamlanınca program kapatılacak..."))
             event.ignore()
             return
@@ -3741,6 +3743,7 @@ class MainWindow(QMainWindow):
                 self._compress_worker,
                 self._model_worker,
                 self._stt_worker,
+                getattr(getattr(self, "_tools_studio", None), "_worker", None),
                 *self._retiring_workers,
                 *(getattr(self, "_retired_loaders", []) or ()),
             ]
@@ -3885,6 +3888,8 @@ class MainWindow(QMainWindow):
             self.compress_output_label.setText(self.compress_output_dir)
             self.compress_output_label.setProperty("muted", False)
             self._refresh_widget_style(self.compress_output_label)
+        if hasattr(self, "_tools_studio") and self._tools_studio.panel(0) is not None:
+            self._tools_studio.panel(0).output_dir_edit.setText(self.compress_output_dir or "")
         cb = settings.get("compress_bitrate")
         if cb and hasattr(self, "compress_bitrate_combo"):
             idx = self.compress_bitrate_combo.findData(cb)
@@ -4948,6 +4953,8 @@ class MainWindow(QMainWindow):
             self.compress_output_label.setText(t("(boş = orijinal dosyanın yanına kaydet)"))
             mark_muted(self.compress_output_label)
             self._refresh_widget_style(self.compress_output_label)
+        if hasattr(self, "_tools_studio") and self._tools_studio.panel(0) is not None:
+            self._tools_studio.panel(0).output_dir_edit.setText("")
         self._stt_engine_name = stt_registry.DEFAULT_STT_ENGINE
         self._stt_timestamps_pref = True
         if hasattr(self, "_sync_stt_combos"):
@@ -5212,6 +5219,8 @@ class MainWindow(QMainWindow):
             self._synth_worker.request_cancel()
         if self._compress_worker and self._compress_worker.isRunning():
             self._compress_worker.request_cancel()
+        if hasattr(self, "_tools_studio") and self._tools_studio.is_running():
+            self._tools_studio.request_cancel()
         self.close()
 
     def _on_theme_changed(self, _index: int):
@@ -5248,10 +5257,14 @@ class MainWindow(QMainWindow):
         if busy:
             self.engine_status_pill.setText(t("ÇALIŞIYOR"))
             self.engine_status_pill.set_tone("info")
-            self.progress.setRange(0, 0)
+            if not (hasattr(self, "activity_bar") and self.activity_bar.is_showing_active()):
+                self.progress.setRange(0, 0)
         elif self.engine is not None:
             self.engine_status_pill.setText(t("HAZIR"))
             self.engine_status_pill.set_tone("success")
+            if not (hasattr(self, "activity_bar") and self.activity_bar.is_showing_active()):
+                self.progress.setRange(0, 1)
+                self.progress.setValue(0)
         self._refresh_engine_combo_enabled(busy=busy)
 
     def on_generate(self) -> bool:
@@ -5657,6 +5670,8 @@ class MainWindow(QMainWindow):
         self.compress_output_label.setText(directory)
         self.compress_output_label.setProperty("muted", False)
         self._refresh_widget_style(self.compress_output_label)
+        if hasattr(self, "_tools_studio") and self._tools_studio.panel(0) is not None:
+            self._tools_studio.panel(0).output_dir_edit.setText(directory)
         self._save_current_settings()
 
     def on_compress_clear_output_dir(self):
@@ -5665,6 +5680,8 @@ class MainWindow(QMainWindow):
         mark_muted(self.compress_output_label)
         self._refresh_widget_style(self.compress_output_label)
         self.compress_output_label.setWordWrap(True)
+        if hasattr(self, "_tools_studio") and self._tools_studio.panel(0) is not None:
+            self._tools_studio.panel(0).output_dir_edit.setText("")
         self._save_current_settings()
 
     def on_compress_start(self):
@@ -5684,7 +5701,7 @@ class MainWindow(QMainWindow):
             return
 
         if isinstance(self.btn_compress_start, ActionButton):
-            self.btn_compress_start.set_busy(True, t("Sıkıştırılıyor"))
+            self.btn_compress_start.set_busy(True, t("Sıkıştırılıyor…"))
         else:
             self.btn_compress_start.setEnabled(False)
         self.btn_compress_add.setEnabled(False)
@@ -5695,8 +5712,13 @@ class MainWindow(QMainWindow):
         self._compress_fail_count = 0
 
         bitrate = self.compress_bitrate_combo.currentData()
+        ch = 1
+        if hasattr(self, "_tools_studio") and self._tools_studio.panel(0) is not None:
+            ch_combo = getattr(self._tools_studio.panel(0), "ch_combo", None)
+            if ch_combo is not None and ch_combo.currentData():
+                ch = int(ch_combo.currentData())
         self._compress_worker = CompressWorker(
-            list(self._compress_files), bitrate=bitrate, channels=1, output_dir=self.compress_output_dir
+            list(self._compress_files), bitrate=bitrate, channels=ch, output_dir=self.compress_output_dir
         )
         self._compress_worker.file_done.connect(self._on_compress_file_done)
         self._compress_worker.all_finished.connect(self._on_compress_finished)

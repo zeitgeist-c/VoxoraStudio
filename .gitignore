@@ -35,5 +35,7 @@ Thumbs.db
 build/
 build_temp/
 dist/
+release/
+taslak/
 *.egg-info/
 *.spec

@@ -184,7 +184,7 @@ class VoxoraUiTests(unittest.TestCase):
             )
             self.assertIsInstance(window.pages.currentWidget(), QScrollArea)
 
-            # Dar görünümde kaynak listesi karttan taşmamalı; buton ve liste
+            # Dar görünümde kaynak listesi karttan taşmamalı; drop zone ve liste
             # aynı içerik kolonunda başlamalıdır.
             window.resize(1080, 760)
             window.show()
@@ -192,8 +192,10 @@ class VoxoraUiTests(unittest.TestCase):
             card = window.compress_files_card
             list_top_left = window.compress_file_list.mapTo(card, window.compress_file_list.rect().topLeft())
             list_bottom_left = window.compress_file_list.mapTo(card, window.compress_file_list.rect().bottomLeft())
-            button_top_left = window.btn_compress_add.mapTo(card, window.btn_compress_add.rect().topLeft())
-            self.assertEqual(list_top_left.x(), button_top_left.x())
+            clear_top_left = window.btn_compress_clear.mapTo(card, window.btn_compress_clear.rect().topLeft())
+            drop_top_left = window._compress_drop_zone.mapTo(card, window._compress_drop_zone.rect().topLeft())
+            self.assertEqual(list_top_left.x(), drop_top_left.x())
+            self.assertEqual(list_top_left.x(), clear_top_left.x())
             self.assertLessEqual(list_bottom_left.y(), card.contentsRect().bottom())
 
             # Üst gezinme: etiketler ve seçim durumu.

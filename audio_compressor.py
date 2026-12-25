@@ -4,6 +4,7 @@ import logging
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
@@ -30,6 +31,7 @@ class CompressionResult:
     codec: str
     bitrate: str
     error: str | None = None
+    cancelled: bool = False
 
 
 def _bundled_ffmpeg() -> str | None:
@@ -64,12 +66,21 @@ def ffmpeg_available() -> bool:
         return False
 
 
+def _tail_error(stderr_text: str, returncode: int) -> str:
+    lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip()]
+    if lines:
+        return "\n".join(lines[-4:])
+    return f"FFmpeg çıkış kodu: {returncode}"
+
+
 def compress_to_opus(
     input_path: str | Path,
     output_path: str | Path | None = None,
     bitrate: str = "48k",
     channels: int = 1,
     output_dir: str | Path | None = None,
+    progress_callback: Callable[[dict], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> CompressionResult:
     input_path = Path(input_path)
     if not input_path.exists():
@@ -88,10 +99,7 @@ def compress_to_opus(
 
     try:
         if output_path is None:
-            if output_dir:
-                target_dir = Path(output_dir)
-            else:
-                target_dir = input_path.parent
+            target_dir = Path(output_dir) if output_dir else input_path.parent
             target_dir.mkdir(parents=True, exist_ok=True)
             output_path = unique_path(target_dir, f"{input_path.stem}.opus")
 
@@ -129,6 +137,9 @@ def compress_to_opus(
             error="FFmpeg bulunamadı.",
         )
 
+    from app import media_tools
+
+    total_duration = media_tools.probe_duration(input_path)
     cmd = [
         ffmpeg,
         "-y",
@@ -143,56 +154,43 @@ def compress_to_opus(
     ]
 
     start = time.perf_counter()
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=300,
-            creationflags=_no_window_flags(),
-        )
-        elapsed = time.perf_counter() - start
-    except subprocess.TimeoutExpired:
-        return CompressionResult(
-            ok=False,
-            input_path=input_path,
-            output_path=None,
-            original_size=original_size,
-            compressed_size=None,
-            ratio=None,
-            duration_seconds=None,
-            codec="libopus",
-            bitrate=bitrate,
-            error="FFmpeg zaman aşımı (300 sn).",
-        )
-    except Exception as e:
-        return CompressionResult(
-            ok=False,
-            input_path=input_path,
-            output_path=None,
-            original_size=original_size,
-            compressed_size=None,
-            ratio=None,
-            duration_seconds=None,
-            codec="libopus",
-            bitrate=bitrate,
-            error=str(e),
-        )
+    ok, err, cancelled = media_tools.run_ffmpeg_with_progress(
+        cmd,
+        total_duration=total_duration,
+        timeout=300,
+        progress_callback=progress_callback,
+        should_stop=should_stop,
+        output_paths=[output_path],
+    )
+    elapsed = time.perf_counter() - start
 
-    if result.returncode != 0:
+    if cancelled:
         return CompressionResult(
             ok=False,
             input_path=input_path,
-            output_path=output_path if output_path.exists() else None,
+            output_path=None,
             original_size=original_size,
-            compressed_size=output_path.stat().st_size if output_path.exists() else None,
+            compressed_size=None,
             ratio=None,
             duration_seconds=elapsed,
             codec="libopus",
             bitrate=bitrate,
-            error=result.stderr.strip() or f"FFmpeg çıkış kodu: {result.returncode}",
+            error="İşlem iptal edildi.",
+            cancelled=True,
+        )
+
+    if not ok or not output_path.is_file():
+        return CompressionResult(
+            ok=False,
+            input_path=input_path,
+            output_path=None,
+            original_size=original_size,
+            compressed_size=None,
+            ratio=None,
+            duration_seconds=elapsed,
+            codec="libopus",
+            bitrate=bitrate,
+            error=err or "Sıkıştırma başarısız.",
         )
 
     compressed_size = output_path.stat().st_size

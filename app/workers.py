@@ -288,13 +288,15 @@ class EngineLoader(QThread):
 class CompressWorker(QThread):
     """Ses dosyalarını arka planda sıkıştırır."""
 
+    file_started = pyqtSignal(int, int, str)  # idx (1-based), total, path
+    file_progress = pyqtSignal(int, int, str, object)  # idx, total, path, snapshot dict
     file_done = pyqtSignal(object)
     all_finished = pyqtSignal()
     cancelled = pyqtSignal()
 
     def __init__(self, file_paths: list[str], bitrate: str = "48k", channels: int = 1, output_dir: str | None = None):
         super().__init__()
-        self.file_paths = file_paths
+        self.file_paths = list(file_paths)
         self.bitrate = bitrate
         self.channels = channels
         self.output_dir = output_dir
@@ -307,13 +309,25 @@ class CompressWorker(QThread):
         return self._cancel.is_cancelled()
 
     def run(self):
-        for path in self.file_paths:
+        total = len(self.file_paths)
+        for idx, path in enumerate(self.file_paths, start=1):
             if self._cancel.is_cancelled():
                 self.cancelled.emit()
                 return
+            self.file_started.emit(idx, total, path)
+
+            def _on_prog(snap: dict, _i=idx, _t=total, _p=path) -> None:
+                if not self._cancel.is_cancelled():
+                    self.file_progress.emit(_i, _t, _p, snap)
+
             try:
                 result = audio_compressor.compress_to_opus(
-                    path, bitrate=self.bitrate, channels=self.channels, output_dir=self.output_dir
+                    path,
+                    bitrate=self.bitrate,
+                    channels=self.channels,
+                    output_dir=self.output_dir,
+                    progress_callback=_on_prog,
+                    should_stop=self._cancel.should_stop,
                 )
             except Exception as exc:
                 # An exception escaping QThread.run silently ends the process; stop and report it here.
@@ -330,6 +344,9 @@ class CompressWorker(QThread):
                     bitrate=self.bitrate,
                     error=str(exc),
                 )
+            if result.cancelled or self._cancel.is_cancelled():
+                self.cancelled.emit()
+                return
             self.file_done.emit(result)
         if self._cancel.is_cancelled():
             self.cancelled.emit()
@@ -602,6 +619,7 @@ class MediaToolWorker(QThread):
     """Run one or more FFmpeg studio media jobs off the UI thread."""
 
     progress = pyqtSignal(int, int, str)  # current, total, label
+    item_progress = pyqtSignal(int, int, str, object)  # current, total, label, snapshot dict
     item_done = pyqtSignal(object)        # MediaToolResult
     all_finished = pyqtSignal()
     cancelled = pyqtSignal()
@@ -626,7 +644,19 @@ class MediaToolWorker(QThread):
                     self.cancelled.emit()
                     return
                 self.progress.emit(idx, total, label)
-                result = fn()
+
+                def _on_prog(snap: dict, _i=idx, _t=total, _l=label) -> None:
+                    if not self._cancel.is_cancelled():
+                        self.item_progress.emit(_i, _t, _l, snap)
+
+                try:
+                    result = fn(_on_prog, self._cancel.should_stop)
+                except TypeError:
+                    # Backwards compatibility for 0-arg job callables in tests/callers.
+                    result = fn()
+                if getattr(result, "cancelled", False) or self._cancel.is_cancelled():
+                    self.cancelled.emit()
+                    return
                 self.item_done.emit(result)
             if self._cancel.is_cancelled():
                 self.cancelled.emit()

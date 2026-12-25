@@ -861,6 +861,11 @@ def _stylesheet(theme: str) -> str:
         border-bottom: 1px solid {c['divider']};
         border-radius: {r['small']}px;
     }}
+    QListWidget#queueList::item {{
+        padding: 2px 4px;
+        margin: 1px 0;
+        border-bottom: 1px solid {c['divider']};
+    }}
     QListWidget::item:hover, QTreeWidget::item:hover {{
         background: {c['surface_raised']};
         color: {c['text']};
@@ -951,18 +956,110 @@ def _stylesheet(theme: str) -> str:
 
     /* Progress, scrolling and menus */
     QProgressBar, QProgressBar#dialogProgress {{
-        min-height: 6px;
-        max-height: 6px;
+        min-height: 7px;
+        max-height: 7px;
         color: transparent;
         background: {c['surface_raised']};
         border: none;
-        border-radius: 3px;
+        border-radius: 4px;
         text-align: center;
     }}
     QProgressBar::chunk {{
         background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
             stop:0 {c['accent']}, stop:1 {c['secondary']});
+        border-radius: 4px;
+    }}
+    /* WordArc-style bottom activity strip */
+    QFrame#activityBar {{
+        background: {c['surface_alt']};
+        border: 1px solid {c['border']};
+        border-radius: 10px;
+    }}
+    QFrame#activityBar[failed="true"] {{
+        border-color: {c['danger_border']};
+    }}
+    QLabel#activityTitle {{
+        font-size: 9pt;
+        font-weight: 600;
+        color: {c['text']};
+    }}
+    QLabel#activityMeta {{
+        font-size: 8.5pt;
+        color: {c['text_secondary']};
+    }}
+    QProgressBar#activityProgress {{
+        border: 0;
+        border-radius: 4px;
+        background: {c['surface_raised']};
+        min-height: 7px;
+        max-height: 7px;
+    }}
+    QProgressBar#activityProgress::chunk {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+            stop:0 {c['accent']}, stop:1 {c['secondary']});
+        border-radius: 4px;
+    }}
+    QPushButton#activityStopButton {{
+        min-height: 24px;
+        padding: 3px 10px;
+        font-size: 8.5pt;
+    }}
+    QProgressBar#queueRowProgress {{
+        border: 0;
         border-radius: 3px;
+        background: {c['surface_raised']};
+        min-height: 5px;
+        max-height: 5px;
+        margin-top: 2px;
+    }}
+    QProgressBar#queueRowProgress::chunk {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+            stop:0 {c['accent']}, stop:1 {c['secondary']});
+        border-radius: 3px;
+    }}
+    QWidget#queueRow {{
+        background: transparent;
+    }}
+    QLabel#queueRowIcon {{
+        font-size: 9pt;
+        font-weight: 700;
+    }}
+    QLabel#queueRowIcon[state="pending"] {{ color: {c['text_secondary']}; }}
+    QLabel#queueRowIcon[state="running"] {{ color: {c['info']}; }}
+    QLabel#queueRowIcon[state="done"] {{ color: {c['success']}; }}
+    QLabel#queueRowIcon[state="error"] {{ color: {c['danger']}; }}
+    QLabel#queueRowIcon[state="cancelled"] {{ color: {c['warning']}; }}
+    QLabel#queueRowName {{
+        color: {c['text']};
+        font-size: {ty['body']}pt;
+    }}
+    QLabel#queueRowMeta {{
+        color: {c['text_secondary']};
+        font-size: {ty['caption']}pt;
+    }}
+    QLabel#queueRowMeta[state="running"] {{ color: {c['text']}; font-weight: 600; }}
+    QLabel#queueRowMeta[state="done"] {{ color: {c['success']}; }}
+    QLabel#queueRowMeta[state="error"] {{ color: {c['danger']}; }}
+    QLabel#queueRowMeta[state="cancelled"] {{ color: {c['warning']}; }}
+    QPushButton#queueRowRemove {{
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        color: {c['text_muted']};
+        font-size: 9pt;
+        font-weight: 700;
+        padding: 0;
+        min-width: 18px;
+        max-width: 18px;
+        min-height: 18px;
+        max-height: 18px;
+    }}
+    QPushButton#queueRowRemove:hover {{
+        background: {c['danger_soft']};
+        color: {c['danger']};
+    }}
+    QPushButton#queueRowRemove:disabled {{
+        color: {c['text_disabled']};
     }}
     QScrollArea, QAbstractScrollArea::viewport {{ background: transparent; border: none; }}
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -1143,18 +1240,6 @@ def _stylesheet(theme: str) -> str:
         padding: 5px 10px;
         margin-top: 8px;
         margin-bottom: 2px;
-    }}
-    QListWidget::item {{
-        padding: 6px 8px;
-        border-radius: {r['small']}px;
-        margin: 1px 0;
-    }}
-    QListWidget::item:hover {{
-        background: {c['surface_raised']};
-    }}
-    QListWidget::item:selected {{
-        background: {c['selection']};
-        color: {c['selection_text']};
     }}
     QFrame#toolResultBar {{
         background: {c['surface_alt']};

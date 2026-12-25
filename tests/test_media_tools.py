@@ -67,6 +67,69 @@ class MediaToolsTests(unittest.TestCase):
         self.assertTrue(res_wav.ok, res_wav.error)
         self.assertEqual(res_wav.output_path.suffix, ".wav")
 
+        # M4A must NOT silently downgrade to MP3
+        res_m4a = media_tools.extract_audio_from_video(
+            self.mp4, output_format="m4a", output_dir=self.root / "out"
+        )
+        self.assertTrue(res_m4a.ok, res_m4a.error)
+        self.assertEqual(res_m4a.output_path.suffix, ".m4a")
+
+        # Opus with 44100 Hz request snaps to 48 kHz and reports truthfully
+        snaps = []
+        res_opus = media_tools.extract_audio_from_video(
+            self.mp4, output_format="opus", sample_rate=44100, channels=1,
+            bitrate="64k", output_dir=self.root / "out",
+            progress_callback=snaps.append,
+        )
+        self.assertTrue(res_opus.ok, res_opus.error)
+        self.assertIn("48 kHz", res_opus.summary)
+        self.assertTrue(any(s.get("percent") is not None for s in snaps))
+
+    def test_mux_silent_video_mix_and_cancel_cleanup(self):
+        silent_mp4 = self.root / "silent.mp4"
+        subprocess.run([
+            _ffmpeg_path(), "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=160x120:d=2.0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            str(silent_mp4),
+        ], check=True, capture_output=True, creationflags=_no_window_flags())
+        res = media_tools.mux_video_media(
+            silent_mp4, audio_path=self.wav2, replace_audio=False, output_dir=self.root / "mux_s"
+        )
+        self.assertTrue(res.ok, res.error)
+        # Video must not be truncated to shorter 1s audio now that -shortest is removed
+        self.assertGreaterEqual(media_tools.probe_duration(res.output_path), 1.8)
+
+        # Cancelled run leaves no partial output behind
+        out_dir = self.root / "cancel_out"
+        res_cancel = media_tools.convert_audio_format(
+            self.wav, output_format="mp3", output_dir=out_dir,
+            should_stop=lambda: True,
+        )
+        self.assertFalse(res_cancel.ok)
+        self.assertTrue(res_cancel.cancelled)
+        self.assertEqual(list(out_dir.glob("*")), [])
+
+    def test_compress_reports_progress_and_handles_cancel(self):
+        import audio_compressor
+
+        snaps = []
+        res = audio_compressor.compress_to_opus(
+            self.wav, bitrate="48k", channels=1, output_dir=self.root / "comp",
+            progress_callback=snaps.append,
+        )
+        self.assertTrue(res.ok, res.error)
+        self.assertTrue(res.output_path.is_file())
+        self.assertTrue(any(s.get("percent") is not None for s in snaps))
+
+        cancel_dir = self.root / "comp_cancel"
+        res_c = audio_compressor.compress_to_opus(
+            self.wav, output_dir=cancel_dir, should_stop=lambda: True,
+        )
+        self.assertFalse(res_c.ok)
+        self.assertTrue(res_c.cancelled)
+        self.assertEqual(list(cancel_dir.glob("*")), [])
+
     def test_convert_audio_formats(self):
         for fmt in ("mp3", "flac", "m4a", "opus"):
             res = media_tools.convert_audio_format(
